@@ -1,4 +1,4 @@
-# JetOS
+<h1 align="center"><img src="assets/jetos-banner.svg" alt="JetOS" width="100%"></h1>
 
 A Claude Code harness built deterministic first: hooks, lints and tests over prose. Its spec is `ISA.md`.
 
