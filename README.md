@@ -6,7 +6,8 @@ A Claude Code harness built deterministic first: hooks, lints and tests over pro
 
 This is my harness, built for how I work. It's public so you can see how it's put together, but you shouldn't
 install it. A harness runs on every tool call with your permissions, and its defaults would become your chores.
-Take whatever ideas fit your hand, then build your own. The reasoning is in my post *Build Your Own Lightsaber*.
+Take whatever ideas fit your hand, then build your own. The reasoning is in my post
+[Build Your Own Lightsaber](https://www.thatsjet.com/blog/build-your-own-lightsaber/).
 
 Everything here is under the BSD Zero Clause License (`LICENSE`): use anything, no attribution needed. The
 vendored copy of open-pstack in `vendor/open-pstack` keeps its own licenses.
