@@ -271,6 +271,18 @@ class Cache(unittest.TestCase):
             fake.delay = lambda texts: 0.0
             self.assertEqual(len(e.cosines(self.notes(), "two")), 40)
 
+    def test_a_budget_spent_between_batches_starts_no_more(self):
+        # A batch that ends after the deadline leaves no time for the next one: no request is sent with a timeout
+        # of zero or less (a negative socket timeout raises ValueError, which would cost the prompt its meaning).
+        for i in range(20):
+            self.write(f"n{i:02d}", f"# Note {i}\n\nBody {i}.")
+        _, wanted = e.note_keys(self.notes())
+        cache = {}
+        with FakeEmbedder() as fake:
+            self.assertEqual(e.fill(cache, wanted, time.monotonic() - 1), 0)
+            self.assertEqual(fake.requests, [])
+        self.assertEqual(cache, {})
+
     def test_a_model_failure_midway_keeps_the_meaning_it_has(self):
         for i in range(17):
             self.write(f"n{i:02d}", f"# Note {i}\n\nBody {i}.")
