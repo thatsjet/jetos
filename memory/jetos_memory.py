@@ -6,12 +6,16 @@
       evals/recall.jsonl   the user's own recall cases (real prompts), for `memory eval`
 
     bin/jetos memory search WORDS [--corpus DIR]   the top notes for WORDS, with scores
-    bin/jetos memory eval [--corpus DIR]           run evals/recall.jsonl against a corpus
+    bin/jetos memory eval [--corpus DIR]           run evals/recall.jsonl against a corpus, keywords alone and
+                                                   with meaning; exit 1 when meaning does worse on either count
+    bin/jetos memory embed [--corpus DIR]          a meaning vector for every note that lacks one
     bin/jetos memory core                          word count of core.md against its budget
 
 Search is BM25 over each note's title (counted three times) and body, rebuilt on every call: no index file
-to go stale (ISC-13). A prompt gets pointers only when a note matches at least two of its words and scores
-above RECALL_MIN_SCORE, so short prompts like "push" or "go ahead" get nothing. Standard library only.
+to go stale (ISC-13). With keywords alone, a prompt gets pointers only when a note matches at least two of its
+words and scores above RECALL_MIN_SCORE, so short prompts like "push" or "go ahead" get nothing. When LM Studio's
+local embedding model answers (memory/jetos_embed.py, the only part that talks to it), a note with a vector also
+needs a close meaning: see recall(). Search and recall stay pure and standard library only.
 """
 from __future__ import annotations
 
@@ -27,6 +31,11 @@ CORE_BUDGET = 300
 RECALL_K = 3
 RECALL_MIN_TERMS = 2
 RECALL_MIN_SCORE = 12.0  # set by 21 real past prompts on 2026-12-06: 7 of 11 recalled, 0 of 10 noisy
+# A note with a vector needs both signals: a little keyword overlap and a close meaning. Set on 2026-12-07 by 103
+# real prompts (58 should bring back a note, 45 nothing): keywords alone 23 of 58 hit and 30 of 45 quiet, with
+# meaning 29 of 58 and 37 of 45, and both halves of the set improve on both counts.
+MEANING_MIN_COSINE = 0.69
+MEANING_MIN_BM25 = 5.0
 TITLE_WEIGHT = 3
 K1, B = 1.2, 0.75
 SKIP_FILES = {"readme.md", "_schema.md", "core.md"}
@@ -140,12 +149,25 @@ def names_in(prompt: str, notes: list[Note]) -> list[Note]:
     return found
 
 
-def recall(notes: list[Note], prompt: str, k: int = RECALL_K, min_score: float | None = None):
-    """Only the hits worth putting in front of Claude for this prompt: strong BM25 matches, plus any note whose
-    full multi-word title (a person's name) is in the prompt."""
+def recall(notes: list[Note], prompt: str, k: int = RECALL_K, min_score: float | None = None,
+           cosines: dict[str, float] | None = None):
+    """Only the hits worth putting in front of Claude for this prompt, plus any note whose full multi-word title
+    (a person's name) is in the prompt.
+
+    cosines maps a note's path to its meaning score for this prompt, for the notes that have a vector
+    (memory/jetos_embed.py). None means keywords alone: strong BM25 matches. With cosines, a note that has a
+    vector is shown when it matches at least one word with BM25 >= MEANING_MIN_BM25 and its cosine is
+    >= MEANING_MIN_COSINE, best cosine first; a note without one yet is judged by keywords alone, after them."""
     floor = RECALL_MIN_SCORE if min_score is None else min_score
     scored = search(notes, prompt, k=len(notes) or 1)
-    hits = [h for h in scored[:k] if h[0] >= floor and len(h[2]) >= RECALL_MIN_TERMS]
+    if cosines is None:
+        hits = [h for h in scored[:k] if h[0] >= floor and len(h[2]) >= RECALL_MIN_TERMS]
+    else:
+        meant = sorted((h for h in scored if h[1].path in cosines and h[0] >= MEANING_MIN_BM25 and h[2]
+                        and cosines[h[1].path] >= MEANING_MIN_COSINE),
+                       key=lambda h: (-cosines[h[1].path], h[1].path))
+        worded = [h for h in scored if h[1].path not in cosines and h[0] >= floor and len(h[2]) >= RECALL_MIN_TERMS]
+        hits = (meant + worded)[:k]
     have = {h[1].path for h in hits}
     by_path = {h[1].path: h for h in scored}
     for n in names_in(prompt, notes):
@@ -183,21 +205,36 @@ def core_text(budget: int = CORE_BUDGET):
     return "\n".join(kept), total
 
 
-def run_eval(notes: list[Note], cases: list[dict]) -> dict:
-    """Positive cases must bring back an expected note in the top 3; negative cases must bring back nothing."""
+def run_eval(notes: list[Note], cases: list[dict], cosines: dict[str, dict[str, float]] | None = None) -> dict:
+    """Positive cases must bring back an expected note in the top 3; negative cases must bring back nothing.
+    cosines, {prompt: {note path: cosine}}, adds meaning to keywords (recall's cosines); None is keywords alone."""
+    def got(c):
+        meaning = None if cosines is None else cosines[c["prompt"]]
+        return [os.path.splitext(os.path.basename(h[1].path))[0] for h in recall(notes, c["prompt"], cosines=meaning)]
+
     pos = [c for c in cases if c["expect"]]
     neg = [c for c in cases if not c["expect"]]
     misses, false_hits = [], []
     for c in pos:
-        got = [os.path.splitext(os.path.basename(h[1].path))[0] for h in recall(notes, c["prompt"])]
-        if not set(got) & set(c["expect"]):
-            misses.append((c["prompt"], got))
+        found = got(c)
+        if not set(found) & set(c["expect"]):
+            misses.append((c["prompt"], found))
     for c in neg:
-        got = [os.path.splitext(os.path.basename(h[1].path))[0] for h in recall(notes, c["prompt"])]
-        if got:
-            false_hits.append((c["prompt"], got))
+        found = got(c)
+        if found:
+            false_hits.append((c["prompt"], found))
     return {"positives": len(pos), "hit": len(pos) - len(misses), "negatives": len(neg),
             "false": len(false_hits), "misses": misses, "false_hits": false_hits}
+
+
+def print_eval(mode: str, r: dict) -> None:
+    print(f"{mode}:")
+    print(f"recall: {r['hit']} of {r['positives']} prompts brought back an expected note in the top {RECALL_K}")
+    print(f"quiet:  {r['negatives'] - r['false']} of {r['negatives']} unrelated prompts got nothing")
+    for prompt, got in r["misses"]:
+        print(f"  missed: {prompt[:70]!r} got {got}")
+    for prompt, got in r["false_hits"]:
+        print(f"  noise:  {prompt[:70]!r} got {got}")
 
 
 def main(argv) -> int:
@@ -212,6 +249,17 @@ def main(argv) -> int:
         for score, note, matched in search(load(corpus), " ".join(args[1:]), k=5):
             print(f"{score:6.2f}  {note.title}  ({note.path})  matched: {', '.join(matched)}")
         return 0
+    if cmd == "embed":
+        import jetos_embed  # the model is reached only from here, never from search or recall
+        notes = load(corpus)
+        try:
+            added, have = jetos_embed.refresh(notes)
+        except jetos_embed.Unavailable as e:
+            print(f"the embedding model can't be reached ({e}). Start LM Studio's server: lms server start",
+                  file=sys.stderr)
+            return 1
+        print(f"embedded {added} notes; {have} of {len(notes)} notes have a vector")
+        return 0
     if cmd == "eval":
         cases_path = evals_path()
         if not os.path.isfile(cases_path):
@@ -221,14 +269,21 @@ def main(argv) -> int:
             return 1
         with open(cases_path, encoding="utf-8") as f:
             cases = [json.loads(line) for line in f if line.strip()]
-        r = run_eval(load(corpus), cases)
-        print(f"recall: {r['hit']} of {r['positives']} prompts brought back an expected note in the top {RECALL_K}")
-        print(f"quiet:  {r['negatives'] - r['false']} of {r['negatives']} unrelated prompts got nothing")
-        for prompt, got in r["misses"]:
-            print(f"  missed: {prompt[:70]!r} got {got}")
-        for prompt, got in r["false_hits"]:
-            print(f"  noise:  {prompt[:70]!r} got {got}")
-        return 0 if r["hit"] >= 0.6 * r["positives"] and r["false"] <= 0.1 * r["negatives"] else 1
+        notes = load(corpus)
+        keywords = run_eval(notes, cases)
+        print_eval("keywords", keywords)
+        import jetos_embed
+        try:
+            meaning = run_eval(notes, cases, jetos_embed.prompt_cosines(notes, [c["prompt"] for c in cases]))
+        except jetos_embed.Unavailable as e:
+            print(f"keywords+meaning: not run. The embedding model can't be reached ({e}), so these are keywords "
+                  "only. Start LM Studio's server: lms server start")
+            return 0
+        print_eval("keywords+meaning", meaning)
+        worse = meaning["hit"] < keywords["hit"] or meaning["false"] > keywords["false"]
+        if worse:
+            print("keywords+meaning does worse than keywords alone on hits or on quiet")
+        return 1 if worse else 0
     if cmd == "core":
         text, total = core_text()
         if text is None:

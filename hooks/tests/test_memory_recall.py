@@ -4,13 +4,22 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 HOOKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, HOOKS)
+sys.path.insert(0, os.path.join(HOOKS, "..", "memory", "tests"))
 import memory_recall as mr  # noqa: E402
-import jetos_memory  # noqa: E402  (memory_recall put memory/ on the path)
+import jetos_embed  # noqa: E402  (memory_recall put memory/ on the path)
+import jetos_memory  # noqa: E402
+from fake_embedder import FakeEmbedder, closed_port_url  # noqa: E402
+
+HEADER = "Memory notes that may help (read one only if it matters here):"
+SENTINEL_LINE = "- Always-on topology: Garage mini plus one read-only Pi sentinel ({}): The Garage mini is the engine room."
+POOL_LINE = "- Pool controller ({}): Pentair ScreenLogic pool control and freeze watch."
+TWO_TOPICS = "is the pi in garage still watching the mini, and is the pool freeze watch on?"  # BM25 6.58 and 5.04
 
 SENTINEL = ('---\ntitle: "Always-on topology: Garage mini plus one read-only Pi sentinel"\n---\n\n'
             "The Garage mini is the engine room. One Raspberry Pi with a read-only SD card sits on the "
@@ -33,11 +42,45 @@ class RecallHook(unittest.TestCase):
         self.env.start()
         self.floor = mock.patch.object(jetos_memory, "RECALL_MIN_SCORE", 1.0)
         self.floor.start()
+        self.no_model = mock.patch.object(jetos_embed, "URL", closed_port_url())  # a test opts in to a model
+        self.no_model.start()
 
     def tearDown(self):
+        self.no_model.stop()
         self.floor.stop()
         self.env.stop()
         self.tmp.cleanup()
+
+    def note(self, i):
+        return os.path.join(self.tmp.name, "notes", f"note-{i}.md")
+
+    def lines(self, prompt):
+        d = mr.check({"prompt": prompt})
+        return d.reason.split("\n") if d else []
+
+    def test_without_the_model_keywords_decide_alone(self):
+        keywords = [HEADER, SENTINEL_LINE.format(self.note(0)), POOL_LINE.format(self.note(1))]
+        self.assertEqual(self.lines(TWO_TOPICS), keywords)  # nothing listens on the model's port
+        with mock.patch.object(jetos_embed, "cosines", side_effect=RuntimeError("bug")):
+            self.assertEqual(self.lines(TWO_TOPICS), keywords)
+        with FakeEmbedder() as fake:
+            fake.delay = lambda texts: 3.0
+            start = time.monotonic()
+            self.assertEqual(self.lines(TWO_TOPICS), keywords)
+            self.assertLess(time.monotonic() - start, 1.5)
+
+    def test_with_the_model_a_note_needs_a_close_meaning_too(self):
+        with FakeEmbedder() as fake:
+            fake.meaning.update({"Always-on topology": 0.8, "Pool controller": 0.3})
+            self.assertEqual(self.lines(TWO_TOPICS), [HEADER, SENTINEL_LINE.format(self.note(0))])
+
+    def test_with_the_model_a_close_meaning_brings_back_what_keywords_alone_would_not(self):
+        prompt = "is the pi in garage still watching the mini?"  # BM25 6.58, under the real floor of 12
+        with mock.patch.object(jetos_memory, "RECALL_MIN_SCORE", 12.0):
+            self.assertEqual(self.lines(prompt), [])
+            with FakeEmbedder() as fake:
+                fake.meaning["Always-on topology"] = 0.8
+                self.assertEqual(self.lines(prompt), [HEADER, SENTINEL_LINE.format(self.note(0))])
 
     def test_a_strong_match_gets_a_short_pointer(self):
         d = mr.check({"prompt": "is the pi in garage still watching the mini?"})
