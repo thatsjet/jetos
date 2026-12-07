@@ -430,6 +430,7 @@ Estimated at two more sessions like 2026-12-06, with the cutover in one sitting.
 4. **14 live days** (ISC-22): the built-but-unproven criteria prove out live (ISC-3, 4, 16, 17, 23, 29 to 32). Fix what bites the same day, with a failing test first.
 
 ## Changelog
+- **2026-12-07** · CLAUDE.md has no word cap of its own (ISC-1). Its test held it to 600 words, a target this ISA never set. Fitting the new bypass rule under it dropped the memory core's name, the note that each rule names its enforcer, and who to ask when a hook blocks. ISC-1's 2,000-word budget already counts CLAUDE.md and is now the only limit on it. The cut wording is restored.
 - **2026-12-07** · Memory recall uses meaning as well as keywords (ISC-29): LM Studio's local embedding model on loopback, note vectors cached by their content, a login agent from `jetos install`, and a `memory` check in `jetos doctor`. On 103 real prompts, recall goes from 23 to 29 of 58 and quiet from 30 to 37 of 45. Without LM Studio, keywords decide alone.
 - **2026-12-07** · Ready to publish (ISC-41): the hooks whose code came from LifeOS are rewritten clean-room, the repo is under 0BSD, and the README asks readers not to install it.
 - **2026-12-07** · LifeOS is out of dotfiles (ISC-43, verified): archived, removed through pull request #9, `_BLOG`'s voice files carried into memory notes, and both checkouts level with main.

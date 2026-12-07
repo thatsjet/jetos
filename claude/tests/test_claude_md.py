@@ -1,6 +1,9 @@
-"""Tests for JetOS's one CLAUDE.md (ISA ISC-1, ISC-2, D8): it stays short, it holds no personal data, and its
-routing table matches what the repo really has, so it can't drift from the commands, checks and skills it names.
-The rules lint itself is `bin/jetos check rules` (check/rules.py)."""
+"""Tests for JetOS's one CLAUDE.md (ISA ISC-1, ISC-2, D8): it holds no personal data, and its routing table matches
+what the repo really has, so it can't drift from the commands, checks and skills it names. The rules lint itself is
+`bin/jetos check rules` (check/rules.py).
+
+Its length has no cap of its own. Its words count toward ISC-1's 2,000-word budget, which `bin/jetos check budget`
+holds. That's where the tradeoff belongs: a second, tighter cap here forced cuts that changed what rules meant."""
 import os
 import re
 import sys
@@ -10,7 +13,6 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 sys.path.insert(0, os.path.join(ROOT, "check"))
 import runner  # noqa: E402
 
-TARGET_WORDS = 600
 PATH = os.path.join(ROOT, "claude", "CLAUDE.md")
 
 
@@ -37,9 +39,6 @@ def dispatched_commands():
 
 
 class Shape(unittest.TestCase):
-    def test_it_stays_within_its_word_target(self):
-        self.assertLessEqual(len(text().split()), TARGET_WORDS)
-
     def test_it_points_to_the_memory_core_instead_of_repeating_it(self):
         self.assertIn("~/.config/jetos/memory/core.md", section("Where things are") + text().split("## ")[0])
 
