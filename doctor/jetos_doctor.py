@@ -17,13 +17,18 @@ Exit 1 when any check FAILs, else 0; a warning never fails. Checks:
              node's key expires, and once for nodes already expired.
   power      ISC-35, server role only: `pmset -g custom` AC Power has sleep 0 and autorestart 1.
   install    `bin/jetos install --role ROLE --dry-run` would change nothing.
+  memory     ISC-29: with LM Studio installed (~/.lmstudio, or lms on PATH), its server answers on loopback and
+             lists the embedding model, every memory note has a vector in the cache, and JetOS's LaunchAgent starts
+             the server at login. Any gap is a warning: recall falls back to keywords. Without LM Studio: ok.
 
-Doctor never changes anything. Every read outside this repo (files under HOME, commands, the one local TCP probe)
-goes through a Machine, which has no way to write; the tests hand it a fake one.
+Doctor never changes anything. Every read outside this repo (files under HOME, commands, the one local TCP probe,
+the memory notes, and one GET to LM Studio's model list) goes through a Machine, which has no way to write; the
+tests hand it a fake one.
 """
 from __future__ import annotations
 
 import datetime as dt
+import http.client
 import json
 import os
 import re
@@ -31,15 +36,18 @@ import socket
 import subprocess
 import sys
 import tomllib
+import urllib.parse
 from dataclasses import dataclass, field
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "install"))
 import jetos_install as ji  # noqa: E402
+import jetos_embed  # noqa: E402  (jetos_install put memory/ on the path)
+import jetos_memory  # noqa: E402
 import pstack  # noqa: E402
 
-CHECKS = ("config", "lifeos", "pstack", "plugins", "tailscale", "power", "install")
+CHECKS = ("config", "lifeos", "pstack", "plugins", "tailscale", "power", "install", "memory")
 ROLES = ji.ROLES
 EXPIRY_WARN = dt.timedelta(days=14)
 PULSE = ("127.0.0.1", 31337)
@@ -102,6 +110,31 @@ class Machine:
                 return True
         except OSError:
             return False
+
+    def which(self, name: str) -> str | None:
+        """The command's path on this machine's PATH, or None. Runs nothing."""
+        for folder in (self.env("PATH") or "").split(os.pathsep):
+            path = os.path.join(folder, name)
+            if folder and os.path.isfile(path) and os.access(path, os.X_OK):
+                return path
+        return None
+
+    def http_get(self, url: str, timeout: float = PROBE_TIMEOUT) -> tuple[int, str] | None:
+        """(status, body) of one GET, or None when nothing answers. http.client, so no proxy setting applies."""
+        where = urllib.parse.urlsplit(url)
+        conn = http.client.HTTPConnection(where.hostname, where.port, timeout=timeout)
+        try:
+            conn.request("GET", where.path)
+            response = conn.getresponse()
+            return response.status, response.read().decode("utf-8", errors="replace")
+        except (OSError, http.client.HTTPException):
+            return None
+        finally:
+            conn.close()
+
+    def notes(self, folder: str) -> list:
+        """The memory notes under folder, as memory recall reads them ([] when there's no folder)."""
+        return jetos_memory.load(folder)
 
     def now(self) -> dt.datetime:
         return dt.datetime.now(dt.timezone.utc)
@@ -640,10 +673,71 @@ def check_install(ctx: Context) -> Result:
                   else "install has pending changes", findings)
 
 
+# ---- memory (ISC-29) ----------------------------------------------------------------------------------
+
+def memory_notes_dir(m: Machine) -> str:
+    """$JETOS_MEMORY_DIR/notes, by memory/jetos_memory.py's rule, for this machine."""
+    memory = m.env("JETOS_MEMORY_DIR") or os.path.join(m.env("JETOS_CONFIG_DIR") or os.path.join(
+        m.env("XDG_CONFIG_HOME") or os.path.join(m.home, ".config"), "jetos"), "memory")
+    return os.path.join(memory, "notes")
+
+
+def vector_cache(m: Machine) -> str:
+    """The vector cache, in the state dir by hooks/jetos_hook.py's rule, for this machine."""
+    state = m.env("JETOS_STATE_DIR") or os.path.join(
+        m.env("XDG_STATE_HOME") or os.path.join(m.home, ".local", "state"), "jetos")
+    return os.path.join(state, jetos_embed.CACHE_FILE)
+
+
+def served_models(answer: tuple[int, str] | None) -> list[str] | None:
+    """The model ids in a /v1/models answer, or None when the server didn't answer with a list."""
+    if answer is None or answer[0] != 200:
+        return None
+    try:
+        data = json.loads(answer[1]).get("data")
+        return [str(model.get("id")) for model in data if isinstance(model, dict)]
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def check_memory(ctx: Context) -> Result:
+    m = ctx.machine
+    if m.listdir(ctx.path(".lmstudio")) is None and m.which("lms") is None:
+        return Result("memory", "memory recall uses keywords only (LM Studio isn't installed here)")
+    findings = []
+    if "lms" in (m.listdir(ctx.path(".lmstudio", "bin")) or []):  # where install finds it to write the agent
+        agent = m.read(ji.lmstudio_agent_path(m.home))
+        ran = m.run(["launchctl", "list"])
+        if agent is None or not ji.is_our_agent(agent.encode("utf-8")):
+            findings.append(Finding("warn", "nothing starts LM Studio's server at login (no JetOS LaunchAgent "
+                                            f"{ji.LMSTUDIO_LABEL})", "jetos install"))
+        elif ran is not None and ran.code == 0 and ji.LMSTUDIO_LABEL not in launchctl_labels(ran.stdout):
+            findings.append(Finding("warn", f"JetOS's LaunchAgent {ji.LMSTUDIO_LABEL} isn't loaded, so LM Studio's "
+                                            "server won't start at login", "jetos install"))
+    models = served_models(m.http_get(jetos_embed.MODELS_URL))
+    if models is None:
+        findings.append(Finding("warn", "LM Studio's server is off, so memory recall uses keywords only",
+                                "lms server start"))
+        return Result("memory", "keywords only for now", findings)
+    if jetos_embed.MODEL not in models:
+        findings.append(Finding("warn", f"LM Studio's server doesn't list {jetos_embed.MODEL}, so memory recall "
+                                        "uses keywords only", "lms get nomic-embed-text-v1.5"))
+        return Result("memory", "keywords only for now", findings)
+    notes = m.notes(memory_notes_dir(m))
+    vectors = jetos_embed.parse_cache(m.read(vector_cache(m)))
+    keys, _ = jetos_embed.note_keys(notes)
+    have = sum(k in vectors for k in keys.values())
+    if have < len(notes):
+        findings.append(Finding("warn", f"{len(notes) - have} of {len(notes)} memory notes have no vector yet, so "
+                                        "recall can't find them by meaning", "jetos memory embed"))
+    return Result("memory", f"memory recall uses keywords and meaning; {have} of {len(notes)} notes have vectors",
+                  findings)
+
+
 # ---- cli ----------------------------------------------------------------------------------------------
 
 RUNNERS = {"config": check_config, "lifeos": check_lifeos, "pstack": check_pstack, "plugins": check_plugins,
-           "tailscale": check_tailscale, "power": check_power, "install": check_install}
+           "tailscale": check_tailscale, "power": check_power, "install": check_install, "memory": check_memory}
 
 
 def run_checks(names, machine: Machine, root: str = ROOT) -> list[Result]:

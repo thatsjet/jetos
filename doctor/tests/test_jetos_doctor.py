@@ -6,17 +6,21 @@ in the real macOS format, and canned `tailscale status --json`), with a fixed cl
 side (vendored pstack and its lock) is a throwaway copy built per test. Only LocalMachine's own tests touch the OS,
 and only with a missing command name, a child python and a socket they open themselves.
 """
+import base64
 import copy
 import datetime as dt
+import hashlib
 import io
 import json
 import os
 import re
 import shutil
 import socket
+import struct
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -25,6 +29,7 @@ sys.path.insert(0, os.path.join(REPO, "doctor"))
 sys.path.insert(0, os.path.join(REPO, "check"))
 import jetos_doctor as jd  # noqa: E402
 import jetos_install as ji  # noqa: E402  (jetos_doctor put install/ on the path)
+import jetos_memory  # noqa: E402  (and memory/)
 import pstack  # noqa: E402
 
 # Monday 2027-01-04, 14:05 UTC.
@@ -87,12 +92,25 @@ HEALTHY_TAILNET = tailnet(node(MINI, "kestrels-mini"), node(EDGE, "edge-relay"),
 
 class FakeMachine(jd.Machine):
     """Files keyed by absolute path (an OSError value is raised), directory listings, canned commands (a missing
-    key means the command isn't installed), the ports that accept a connection, and a fixed clock."""
+    key means the command isn't installed), the ports that accept a connection, a fixed clock, commands on PATH,
+    canned HTTP answers by URL (a missing URL means nothing answers), and memory notes by folder."""
 
-    def __init__(self, home, files, dirs, commands, open_ports=(), environ=None):
+    def __init__(self, home, files, dirs, commands, open_ports=(), environ=None, on_path=None, http=None,
+                 notes=None):
         super().__init__(home, environ or {})
         self.files, self.dirs, self.commands, self.open_ports = files, dirs, commands, set(open_ports)
-        self.ran, self.probed = [], []
+        self.on_path, self.http, self.note_sets = on_path or {}, http or {}, notes or {}
+        self.ran, self.probed, self.fetched = [], [], []
+
+    def which(self, name):
+        return self.on_path.get(name)
+
+    def http_get(self, url, timeout=jd.PROBE_TIMEOUT):
+        self.fetched.append(url)
+        return self.http.get(url)
+
+    def notes(self, folder):
+        return self.note_sets.get(folder, [])
 
     def read(self, path):
         value = self.files.get(path)
@@ -165,6 +183,7 @@ class DoctorCase(unittest.TestCase):
             ("git", "-C", self.root, "config", "--get", "core.hooksPath"): jd.Ran(0, "githooks\n", ""),
         }
         self.open_ports = set()
+        self.on_path, self.http, self.note_sets = {}, {}, {}
         self.machine = None
 
     def tearDown(self):
@@ -204,13 +223,15 @@ class DoctorCase(unittest.TestCase):
 
     # running --------------------------------------------------------------------------------------------
     def run_doctor(self, *argv):
-        self.machine = FakeMachine(self.home, self.files, self.dirs, self.commands, self.open_ports)
+        self.machine = FakeMachine(self.home, self.files, self.dirs, self.commands, self.open_ports,
+                                   on_path=self.on_path, http=self.http, notes=self.note_sets)
         out, err = io.StringIO(), io.StringIO()
         code = jd.main(list(argv), machine=self.machine, root=self.root, out=out, err=err)
         return code, out.getvalue(), err.getvalue()
 
     def check(self, name):
-        self.machine = FakeMachine(self.home, self.files, self.dirs, self.commands, self.open_ports)
+        self.machine = FakeMachine(self.home, self.files, self.dirs, self.commands, self.open_ports,
+                                   on_path=self.on_path, http=self.http, notes=self.note_sets)
         (result,) = jd.run_checks([name], self.machine, self.root)
         return result
 
@@ -741,6 +762,149 @@ class Install(DoctorCase):
     def test_no_settings_file_is_pending(self):
         del self.files[self.p(".claude", "settings.json")]
         self.assertStatus(self.check("install"), "warn")
+
+
+class Memory(DoctorCase):
+    """LM Studio is installed (~/.lmstudio/bin/lms), its server lists the model, both notes have vectors, and the
+    LaunchAgent is on disk and loaded: ok. Each test breaks one thing."""
+
+    MODELS = "http://127.0.0.1:1234/v1/models"
+
+    def setUp(self):
+        super().setUp()
+        notes_dir = self.p(".config", "jetos", "memory", "notes")
+        self.notes = [jetos_memory.Note(os.path.join(notes_dir, "a.md"), "Tailscale keys", "Servers need expiry off.",
+                                        Counter(), 0),
+                      jetos_memory.Note(os.path.join(notes_dir, "b.md"), "Pricing", "By team size.", Counter(), 0)]
+        self.note_sets[notes_dir] = self.notes
+        self.cache = self.p(".local", "state", "jetos", "memory-vectors.json")
+        self.files[self.cache] = self.cache_text(self.notes)
+        self.dirs[self.p(".lmstudio")] = ["bin", "models"]
+        self.dirs[self.p(".lmstudio", "bin")] = ["lms"]
+        self.agent = self.p("Library", "LaunchAgents", "com.jetos.lmstudio-server.plist")
+        self.files[self.agent] = ji.lmstudio_agent(self.home, self.p(".lmstudio", "bin", "lms")).decode()
+        self.commands[("launchctl", "list")] = jd.Ran(0, LAUNCHCTL_CLEAN + "-\t0\tcom.jetos.lmstudio-server\n", "")
+        self.http[self.MODELS] = (200, json.dumps({"data": [
+            {"id": "text-embedding-nomic-embed-text-v1.5", "object": "model"},
+            {"id": "qwen/qwen3.6-27b", "object": "model"}], "object": "list"}))
+
+    def cache_text(self, notes, model="text-embedding-nomic-embed-text-v1.5"):
+        """The cache as the hook writes it: keys hash the model and the exact text embedded."""
+        vector = base64.b64encode(struct.pack("<768f", *([1.0] + [0.0] * 767))).decode()
+        keys = [hashlib.sha256(f"{model}\nsearch_document: {n.title}\n{n.body}".encode()).hexdigest() for n in notes]
+        return json.dumps({"model": model, "dims": 768, "vectors": {k: vector for k in keys}})
+
+    def test_everything_in_place_is_ok_with_the_count(self):
+        r = self.check("memory")
+        self.assertStatus(r, "ok")
+        self.assertEqual(r.summary, "memory recall uses keywords and meaning; 2 of 2 notes have vectors")
+
+    def test_without_lm_studio_it_is_ok_on_keywords_and_asks_nothing(self):
+        del self.dirs[self.p(".lmstudio")]
+        del self.dirs[self.p(".lmstudio", "bin")]
+        r = self.check("memory")
+        self.assertStatus(r, "ok")
+        self.assertEqual(r.summary, "memory recall uses keywords only (LM Studio isn't installed here)")
+        self.assertEqual(self.machine.fetched, [])
+
+    def test_lms_on_path_alone_counts_as_installed(self):
+        del self.dirs[self.p(".lmstudio")]
+        del self.dirs[self.p(".lmstudio", "bin")]
+        self.on_path["lms"] = "/opt/lms/bin/lms"
+        self.assertStatus(self.check("memory"), "ok")
+        self.assertEqual(self.machine.fetched, [self.MODELS])
+
+    def test_the_server_off_warns_with_its_start_command(self):
+        for answer in (None, (500, "{}"), (200, "<html>"), (200, '{"data": 3}')):
+            with self.subTest(answer=answer):
+                self.http[self.MODELS] = answer
+                r = self.check("memory")
+                self.assertStatus(r, "warn")
+                f = self.finding(r, "LM Studio's server is off, so memory recall uses keywords only")
+                self.assertEqual(f.fix, "lms server start")
+
+    def test_a_server_without_the_model_warns(self):
+        self.http[self.MODELS] = (200, json.dumps({"data": [{"id": "qwen/qwen3.6-27b"}]}))
+        f = self.finding(self.check("memory"), "doesn't list text-embedding-nomic-embed-text-v1.5")
+        self.assertEqual(f.fix, "lms get nomic-embed-text-v1.5")
+
+    def test_notes_without_vectors_warn_with_the_embed_command(self):
+        self.files[self.cache] = self.cache_text(self.notes[:1])
+        r = self.check("memory")
+        self.assertStatus(r, "warn")
+        f = self.finding(r, "1 of 2 memory notes have no vector yet")
+        self.assertEqual(f.fix, "jetos memory embed")
+
+    def test_an_edited_note_has_no_vector_until_it_is_embedded_again(self):
+        self.notes[1].body = "By team size, per step."
+        self.finding(self.check("memory"), "1 of 2 memory notes have no vector yet")
+
+    def test_no_cache_or_another_models_cache_means_no_vectors(self):
+        for text in (None, self.cache_text(self.notes, model="another-embedder"), "{not json"):
+            with self.subTest(text=text):
+                self.files[self.cache] = text
+                self.finding(self.check("memory"), "2 of 2 memory notes have no vector yet")
+
+    def test_no_launch_agent_warns_with_jetos_install(self):
+        for text in (None, "<plist>not ours</plist>"):
+            with self.subTest(text=text):
+                self.files[self.agent] = text
+                f = self.finding(self.check("memory"), "nothing starts LM Studio's server at login")
+                self.assertEqual(f.fix, "jetos install")
+
+    def test_an_agent_that_is_not_loaded_warns_with_jetos_install(self):
+        self.commands[("launchctl", "list")] = jd.Ran(0, LAUNCHCTL_CLEAN, "")
+        f = self.finding(self.check("memory"), "isn't loaded")
+        self.assertEqual(f.fix, "jetos install")
+
+    def test_doctor_only_reads_lm_studio(self):
+        self.files[self.cache] = None
+        self.check("memory")
+        self.assertEqual(self.machine.fetched, [self.MODELS])
+        self.assertLessEqual(set(self.machine.ran), {("launchctl", "list")})
+
+    def test_the_jetos_agent_is_never_counted_as_lifeos(self):
+        self.dirs[self.p("Library", "LaunchAgents")].append("com.jetos.lmstudio-server.plist")
+        self.assertStatus(self.check("lifeos"), "ok")
+
+
+class LocalHttp(unittest.TestCase):
+    """The real Machine's GET and PATH lookup, against a server and a folder these tests make themselves."""
+
+    def test_http_get(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps({"path": self.path}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+        port = server.server_address[1]
+        m = jd.Machine(home=tempfile.gettempdir(), environ={})
+        try:
+            self.assertEqual(m.http_get(f"http://127.0.0.1:{port}/v1/models"), (200, '{"path": "/v1/models"}'))
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertIsNone(m.http_get(f"http://127.0.0.1:{port}/v1/models"))
+
+    def test_which_reads_this_machines_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tool = os.path.join(tmp, "lms")
+            write(tool, "#!/bin/sh\n")
+            os.chmod(tool, 0o700)
+            self.assertEqual(jd.Machine(home=tmp, environ={"PATH": f"/nonexistent{os.pathsep}{tmp}"}).which("lms"),
+                             tool)
+            self.assertIsNone(jd.Machine(home=tmp, environ={}).which("lms"))
 
 
 class Cli(DoctorCase):
