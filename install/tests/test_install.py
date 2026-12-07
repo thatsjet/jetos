@@ -63,9 +63,13 @@ class InstallerCase(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {"HOME": self.home, "JETOS_CONFIG_DIR": os.path.join(self.home, "cfg"),
                                                 "JETOS_STATE_DIR": os.path.join(self.home, "state")})
         self.env.start()
+        # This machine's own /Applications must not decide whether LM Studio counts as installed.
+        self.apps = mock.patch.object(ji, "SYSTEM_APPLICATIONS", os.path.join(self.home, "system-applications"))
+        self.apps.start()
         self.launchd = FakeLaunchd()
 
     def tearDown(self):
+        self.apps.stop()
         self.env.stop()
         shutil.rmtree(self.home, ignore_errors=True)
 
@@ -642,6 +646,8 @@ class LMStudioAgent(InstallerCase):
         with open(self.lms, "w") as f:
             f.write("#!/bin/sh\nexit 0\n")
         os.chmod(self.lms, 0o700)
+        self.app = os.path.join(self.home, "Applications", "LM Studio.app")
+        os.makedirs(self.app)
         self.service = f"gui/{os.getuid()}/com.jetos.lmstudio-server"
 
     @property
@@ -747,9 +753,40 @@ class LMStudioAgent(InstallerCase):
         for argv in (["install"], ["install", "--dry-run"]):
             code, out = self.run_it(*argv)
             self.assertEqual(code, 0, out)
-            self.assertIn("LM Studio isn't installed (no ~/.lmstudio/bin/lms), so memory recall uses keywords only", out)
+            self.assertIn("LM Studio isn't installed (its app and ~/.lmstudio/bin/lms), so memory recall uses "
+                          "keywords only", out)
         self.assertFalse(os.path.exists(os.path.join(self.home, "Library")))
         self.assertEqual(self.launchd.calls, [])
+
+    def test_the_cli_left_behind_without_the_app_is_not_lm_studio(self):
+        # Removing LM Studio's app leaves ~/.lmstudio/bin/lms, and `lms server start` then crashes at every login.
+        os.rmdir(self.app)
+        code, out = self.run_it("install")
+        self.assertEqual(code, 0, out)
+        self.assertIn("LM Studio isn't installed", out)
+        self.assertFalse(os.path.exists(self.target))
+        self.assertEqual(self.launchd.changes(), [])
+
+    def test_the_app_in_the_system_applications_folder_counts(self):
+        os.rmdir(self.app)
+        os.makedirs(os.path.join(ji.SYSTEM_APPLICATIONS, "LM Studio.app"))
+        code, out = self.run_it("install")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(os.path.exists(self.target))
+
+    def test_its_agent_goes_once_lm_studio_is_gone(self):
+        self.run_it("install")
+        self.launchd.calls.clear()
+        os.rmdir(self.app)
+        code, out = self.run_it("install", "--dry-run")
+        self.assertIn("would remove $HOME/Library/LaunchAgents/com.jetos.lmstudio-server.plist", out)
+        self.assertTrue(os.path.exists(self.target))
+        code, out = self.run_it("install")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(os.path.exists(self.target))
+        self.assertEqual(self.launchd.changes(), [["launchctl", "bootout", self.service]])
+        code, out = self.run_it("install")  # and then stays gone
+        self.assertEqual(self.launchd.changes(), [["launchctl", "bootout", self.service]])
 
     def test_a_project_never_gets_it(self):
         self.run_it("install", "--project", self.root)

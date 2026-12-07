@@ -17,9 +17,9 @@ Exit 1 when any check FAILs, else 0; a warning never fails. Checks:
              node's key expires, and once for nodes already expired.
   power      ISC-35, server role only: `pmset -g custom` AC Power has sleep 0 and autorestart 1.
   install    `bin/jetos install --role ROLE --dry-run` would change nothing.
-  memory     ISC-29: with LM Studio installed (~/.lmstudio, or lms on PATH), its server answers on loopback and
-             lists the embedding model, every memory note has a vector in the cache, and JetOS's LaunchAgent starts
-             the server at login. Any gap is a warning: recall falls back to keywords. Without LM Studio: ok.
+  memory     ISC-29: with LM Studio's app installed, its server answers on loopback and lists the embedding model,
+             every memory note has a vector in the cache, and JetOS's LaunchAgent starts the server at login. Any
+             gap is a warning: recall falls back to keywords. Without the app: ok, unless a JetOS agent is left.
 
 Doctor never changes anything. Every read outside this repo (files under HOME, commands, the one local TCP probe,
 the memory notes, and one GET to LM Studio's model list) goes through a Machine, which has no way to write; the
@@ -702,7 +702,12 @@ def served_models(answer: tuple[int, str] | None) -> list[str] | None:
 
 def check_memory(ctx: Context) -> Result:
     m = ctx.machine
-    if m.listdir(ctx.path(".lmstudio")) is None and m.which("lms") is None:
+    if all(m.listdir(app) is None for app in ji.lmstudio_app_paths(m.home)):
+        agent = m.read(ji.lmstudio_agent_path(m.home))
+        if agent is not None and ji.is_our_agent(agent.encode("utf-8")):
+            return Result("memory", "memory recall uses keywords only", [Finding(
+                "warn", f"JetOS's LaunchAgent {ji.LMSTUDIO_LABEL} starts LM Studio's server at login, but LM Studio "
+                        "isn't installed here, so it fails each time", "jetos install")])
         return Result("memory", "memory recall uses keywords only (LM Studio isn't installed here)")
     findings = []
     if "lms" in (m.listdir(ctx.path(".lmstudio", "bin")) or []):  # where install finds it to write the agent

@@ -26,11 +26,12 @@ What it manages, and nothing else:
     a key. A file that isn't a JSON object is refused.
   * ~/.local/bin/jetos, user scope only ("launcher"): a link to bin/jetos, so skills and agents can run `jetos`
     from any repo. Something else already there is left alone.
-  * LM Studio's server at login, user scope only ("lmstudio"): when LM Studio's CLI is at ~/.lmstudio/bin/lms, the
-    LaunchAgent ~/Library/LaunchAgents/com.jetos.lmstudio-server.plist runs `lms server start` once at login on
+  * LM Studio's server at login, user scope only ("lmstudio"): when LM Studio's CLI is at ~/.lmstudio/bin/lms and
+    its app is installed (the CLI alone is often left behind), the LaunchAgent ~/Library/LaunchAgents/com.jetos.lmstudio-server.plist runs `lms server start` once at login on
     the loopback port memory/jetos_embed.py calls, so memory recall's meaning survives a reboot. It is loaded
     with launchctl bootstrap; a changed one is reloaded. A file there that isn't this agent is left alone.
-    Uninstall boots it out and removes it, which leaves a running server running. No LM Studio: nothing.
+    Uninstall boots it out and removes it, which leaves a running server running. No LM Studio: nothing, and a
+    JetOS agent left from when it was installed is removed.
 It checks, without changing, what it can't or shouldn't create: the phone guard's protected numbers, the
 memory core, gitleaks, and the inbox pull job.
 
@@ -57,6 +58,8 @@ import jetos_embed  # noqa: E402  (the loopback address memory recall calls, whi
 
 MARKER = "# jetos"
 LMSTUDIO_LABEL = "com.jetos.lmstudio-server"
+SYSTEM_APPLICATIONS = "/Applications"
+LMSTUDIO_APP = "LM Studio.app"
 
 # event -> [(matcher or None, hook file, timeout seconds)], in the order Claude Code should run them.
 MANIFEST = {
@@ -475,10 +478,18 @@ def default_launchctl(argv) -> int:
         return 1
 
 
+def lmstudio_app_paths(home: str) -> list[str]:
+    """Where LM Studio's app can be: the system Applications folder, or the user's own."""
+    return [os.path.join(SYSTEM_APPLICATIONS, LMSTUDIO_APP), os.path.join(home, "Applications", LMSTUDIO_APP)]
+
+
 def lms_path(home: str) -> str | None:
-    """LM Studio's CLI, where LM Studio installs it for this user, or None when LM Studio isn't installed."""
+    """LM Studio's CLI, where LM Studio installs it for this user, or None when LM Studio isn't installed. The CLI
+    alone doesn't count: removing the app leaves it behind, and without the app `lms server start` only crashes."""
     path = os.path.join(home, ".lmstudio", "bin", "lms")
-    return path if os.path.isfile(path) and os.access(path, os.X_OK) else None
+    if not (os.path.isfile(path) and os.access(path, os.X_OK)):
+        return None
+    return path if any(os.path.isdir(app) for app in lmstudio_app_paths(home)) else None
 
 
 def lmstudio_agent_path(home: str) -> str:
@@ -523,8 +534,9 @@ def install_lmstudio(home: str, dry: bool, out, launchctl) -> int:
     shown = home_form(target)
     lms = lms_path(home)
     if lms is None:
-        print(f"  skipped    {shown}: LM Studio isn't installed (no ~/.lmstudio/bin/lms), so memory recall uses "
-              "keywords only", file=out)
+        uninstall_lmstudio(home, dry, out, launchctl)  # a JetOS agent left from when it was installed goes
+        print(f"  skipped    {shown}: LM Studio isn't installed (its app and ~/.lmstudio/bin/lms), so memory "
+              "recall uses keywords only", file=out)
         return 0
     have, want = read_bytes(target), lmstudio_agent(home, lms)
     if have is not None and not is_our_agent(have):

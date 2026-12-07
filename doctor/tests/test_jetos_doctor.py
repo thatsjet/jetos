@@ -781,6 +781,8 @@ class Memory(DoctorCase):
         self.files[self.cache] = self.cache_text(self.notes)
         self.dirs[self.p(".lmstudio")] = ["bin", "models"]
         self.dirs[self.p(".lmstudio", "bin")] = ["lms"]
+        self.app = os.path.join(ji.SYSTEM_APPLICATIONS, ji.LMSTUDIO_APP)
+        self.dirs[self.app] = ["Contents"]
         self.agent = self.p("Library", "LaunchAgents", "com.jetos.lmstudio-server.plist")
         self.files[self.agent] = ji.lmstudio_agent(self.home, self.p(".lmstudio", "bin", "lms")).decode()
         self.commands[("launchctl", "list")] = jd.Ran(0, LAUNCHCTL_CLEAN + "-\t0\tcom.jetos.lmstudio-server\n", "")
@@ -802,15 +804,33 @@ class Memory(DoctorCase):
     def test_without_lm_studio_it_is_ok_on_keywords_and_asks_nothing(self):
         del self.dirs[self.p(".lmstudio")]
         del self.dirs[self.p(".lmstudio", "bin")]
+        del self.dirs[self.app]
+        self.files[self.agent] = None
         r = self.check("memory")
         self.assertStatus(r, "ok")
         self.assertEqual(r.summary, "memory recall uses keywords only (LM Studio isn't installed here)")
         self.assertEqual(self.machine.fetched, [])
 
-    def test_lms_on_path_alone_counts_as_installed(self):
-        del self.dirs[self.p(".lmstudio")]
-        del self.dirs[self.p(".lmstudio", "bin")]
-        self.on_path["lms"] = "/opt/lms/bin/lms"
+    def test_the_cli_left_behind_without_the_app_is_keywords_only(self):
+        # A Mac where LM Studio's app was removed keeps ~/.lmstudio/bin/lms, which can't start a server.
+        del self.dirs[self.app]
+        self.files[self.agent] = None
+        r = self.check("memory")
+        self.assertStatus(r, "ok")
+        self.assertEqual(r.summary, "memory recall uses keywords only (LM Studio isn't installed here)")
+        self.assertEqual(self.machine.fetched, [])
+
+    def test_a_jetos_agent_left_without_the_app_warns_with_jetos_install(self):
+        del self.dirs[self.app]
+        r = self.check("memory")
+        self.assertStatus(r, "warn")
+        f = self.finding(r, "but LM Studio isn't installed here, so it fails each time")
+        self.assertEqual(f.fix, "jetos install")
+        self.assertEqual(self.machine.fetched, [])
+
+    def test_the_app_in_the_users_own_applications_counts(self):
+        del self.dirs[self.app]
+        self.dirs[self.p("Applications", ji.LMSTUDIO_APP)] = ["Contents"]
         self.assertStatus(self.check("memory"), "ok")
         self.assertEqual(self.machine.fetched, [self.MODELS])
 
