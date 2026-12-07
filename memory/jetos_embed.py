@@ -41,7 +41,7 @@ DIMS = 768
 QUERY, DOCUMENT = "search_query: ", "search_document: "
 MAX_CHARS = 4000
 BATCH = 16
-# A warm request takes 6-13 ms. Loading the model cold takes about 5 s, so that prompt gets keywords alone.
+# A warm prompt embeds in about 5 ms. Loading the model cold takes about 5 s, so that prompt gets keywords alone.
 PROMPT_TIMEOUT = 0.8
 BUDGET = 1.5  # the hook's whole time with the model, backfill included; Claude Code gives the hook 5 s
 WAIT = 60.0   # per request for `memory embed` and `memory eval`, which wait out a cold load

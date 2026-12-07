@@ -33,7 +33,7 @@ RECALL_MIN_TERMS = 2
 RECALL_MIN_SCORE = 12.0  # set by 21 real past prompts on 2026-12-06: 7 of 11 recalled, 0 of 10 noisy
 # A note with a vector needs both signals: a little keyword overlap and a close meaning. Set on 2026-12-07 by 103
 # real prompts (58 should bring back a note, 45 nothing): keywords alone 23 of 58 hit and 30 of 45 quiet, with
-# meaning 29 of 58 and 37 of 45, and both halves of the set improve on both counts.
+# meaning 29 of 58 and 37 of 45. Its odd and even lines each improve on both counts.
 MEANING_MIN_COSINE = 0.69
 MEANING_MIN_BM25 = 5.0
 TITLE_WEIGHT = 3

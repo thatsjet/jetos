@@ -6,7 +6,7 @@
     bin/jetos pre-push               what githooks/pre-push runs (reads git's refs on stdin)
     bin/jetos isa check|new [PATH]   validate or start an Ideal State Articulation in any repo (check/isa.py)
     bin/jetos grok "QUESTION"       ask xAI's Grok, key from the Keychain (lanes/jetos_grok.py)
-    bin/jetos memory ...             search, eval or measure memory (memory/jetos_memory.py)
+    bin/jetos memory ...             search, eval, embed or measure memory (memory/jetos_memory.py)
     bin/jetos ram ...                Ram's ledger, mail triage and daily brief (ram/jetos_ram.py)
     bin/jetos compass ...            Compass: goals, life areas, check-ins and the state log (compass/jetos_compass.py)
     bin/jetos inbox ...              triage phone captures within 24 hours, and lint it (inbox/jetos_inbox.py)

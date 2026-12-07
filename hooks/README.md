@@ -32,7 +32,7 @@ Claude Code hooks for JetOS. Python standard library only. Not registered anywhe
 | `memory_core.py` | SessionStart (startup, resume, compact) | The user's memory core, `~/.config/jetos/memory/core.md`, at most 300 words (ISC-29). |
 | `ram_greeting.py` | SessionStart (startup) | On the first session of the day, outside quiet hours, one line inviting Ram's brief ("hey Ram, let's start the day"). Silent for the rest of the day (ISC-32). |
 | `compass_log.py` | UserPromptSubmit | When the whole prompt is Compass shorthand (`E4 M3 W`), logs it to `state.jsonl` and tells Claude to acknowledge it in one line. Every other prompt gets nothing (ISC-38). |
-| `memory_recall.py` | UserPromptSubmit | Up to 3 memory-note pointers, only on a strong match; most prompts get nothing. Tuned by `bin/jetos memory eval`. |
+| `memory_recall.py` | UserPromptSubmit | Up to 3 memory-note pointers, only on a strong match: keywords, plus meaning from LM Studio's local embedding model when it answers within about a second. Most prompts get nothing. Tuned by `bin/jetos memory eval`. |
 
 ## release_gate.py config
 

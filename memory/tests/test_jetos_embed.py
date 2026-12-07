@@ -62,6 +62,10 @@ class Embed(unittest.TestCase):
             "no data": lambda texts: (200, b'{"object": "list"}'),
             "one vector short": lambda texts: data([good] * (len(texts) - 1)),
             "one vector extra": lambda texts: data([good] * (len(texts) + 1)),
+            "one vector short, no indexes": lambda texts: (200, json.dumps(
+                {"data": [{"embedding": good}] * (len(texts) - 1)}).encode()),
+            "one vector extra, no indexes": lambda texts: (200, json.dumps(
+                {"data": [{"embedding": good}] * (len(texts) + 1)}).encode()),
             "767 numbers": lambda texts: data([good[:-1]] * len(texts)),
             "NaN": lambda texts: (200, json.dumps({"data": [{"index": i, "embedding": [float("nan")] + good[1:]}
                                                             for i in range(len(texts))]}).encode()),
