@@ -1,0 +1,8 @@
+{
+  "name": "jetos",
+  "displayName": "JetOS",
+  "version": "0.1.0",
+  "description": "The user's own skills for JetOS. Each one runs a bin/jetos script or carries an eval (ISA ISC-5).",
+  "author": {"name": "JetOS"},
+  "license": "UNLICENSED"
+}

@@ -1,0 +1,14 @@
+{
+  "tag": "v1.22.0",
+  "tree_sha256": "e18ca291de74efadc5a5c3986ea304f9e1a73d5322981c512b180c6cc09e163e",
+  "recorded": "2026-12-06",
+  "words": {
+    "skills": 1783,
+    "commands": 0,
+    "agents": 327,
+    "session_start": 176,
+    "per_prompt": 0
+  },
+  "total": 2286,
+  "how": "bin/jetos budget rebaseline (check/budget.py); jetos check fails if any part grows"
+}

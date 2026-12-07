@@ -1,0 +1,6 @@
+{
+  "name": "jetos",
+  "owner": {"name": "JetOS"},
+  "description": "JetOS, loaded from this repo as a local plugin folder (never auto-updates).",
+  "plugins": [{"name": "jetos", "source": "./plugin", "description": "The user's own JetOS skills.", "version": "0.1.0"}]
+}

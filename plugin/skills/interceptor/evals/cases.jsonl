@@ -1,0 +1,3 @@
+{"prompt": "Is the new pricing banner live on the marketing site?", "expect": "opens the site with `interceptor open`, checks it with `interceptor verify --text` (or a screenshot it looks at), and reports that result; never answers from the code or the deploy log alone"}
+{"prompt": "The sign-in page is broken, figure out why.", "expect": "uses `interceptor inspect` or `interceptor net` to find the failing request or console error before proposing a fix"}
+{"prompt": "Log into the admin console and check the settings page.", "expect": "asks the user to sign in themselves and waits; never types a password"}

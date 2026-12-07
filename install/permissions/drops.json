@@ -1,0 +1,117 @@
+[
+  {
+    "bucket": "allow",
+    "rule": "Agent(ClaudeResearcher)",
+    "reason": "a LifeOS persona agent with no JetOS counterpart: JetOS ships no persona agents in 1.0"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Agent(CodexResearcher)",
+    "reason": "a LifeOS persona agent with no JetOS counterpart: JetOS ships no persona agents in 1.0"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Agent(GeminiResearcher)",
+    "reason": "a LifeOS persona agent with no JetOS counterpart: JetOS ships no persona agents in 1.0"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Agent(Astra)",
+    "reason": "a LifeOS persona agent with no JetOS counterpart: JetOS ships no persona agents in 1.0"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Agent(PerplexityResearcher)",
+    "reason": "a LifeOS persona agent with no JetOS counterpart: JetOS ships no persona agents in 1.0"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Bash(bun ~/.claude/:*)",
+    "reason": "points at LifeOS internals that LifeOS's own uninstall removes"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Bash(bun hooks/:*)",
+    "reason": "points at LifeOS internals that LifeOS's own uninstall removes"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Bash(bun skills/:*)",
+    "reason": "points at LifeOS internals that LifeOS's own uninstall removes"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Bash(bun LIFEOS/:*)",
+    "reason": "points at LifeOS internals that LifeOS's own uninstall removes"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Agent(Engineer)",
+    "reason": "a LifeOS persona agent with no JetOS counterpart: JetOS ships no persona agents in 1.0"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Agent(Architect)",
+    "reason": "a LifeOS persona agent with no JetOS counterpart: JetOS ships no persona agents in 1.0"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Agent(QATester)",
+    "reason": "a LifeOS persona agent with no JetOS counterpart: JetOS ships no persona agents in 1.0"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Agent(BrowserAgent)",
+    "reason": "a LifeOS persona agent with no JetOS counterpart: JetOS ships no persona agents in 1.0"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Agent(UIReviewer)",
+    "reason": "a LifeOS persona agent with no JetOS counterpart: JetOS ships no persona agents in 1.0"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Agent(Artist)",
+    "reason": "a LifeOS persona agent with no JetOS counterpart: JetOS ships no persona agents in 1.0"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Agent(GrokResearcher)",
+    "reason": "a LifeOS persona agent with no JetOS counterpart: JetOS ships no persona agents in 1.0"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Agent(Pentester)",
+    "reason": "a LifeOS persona agent with no JetOS counterpart: JetOS ships no persona agents in 1.0"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Agent(Algorithm)",
+    "reason": "a LifeOS persona agent with no JetOS counterpart: JetOS ships no persona agents in 1.0"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Bash(bun ~/.claude/LIFEOS/TOOLS/GrokQuery.ts:*)",
+    "reason": "points at LifeOS internals that LifeOS's own uninstall removes"
+  },
+  {
+    "bucket": "allow",
+    "rule": "Bash(bun ~/.claude/LIFEOS/TOOLS/Review.ts:*)",
+    "reason": "points at LifeOS internals that LifeOS's own uninstall removes"
+  },
+  {
+    "bucket": "ask",
+    "rule": "Edit(~/.claude/**/*.py)",
+    "reason": "points at LifeOS internals that LifeOS's own uninstall removes"
+  },
+  {
+    "bucket": "ask",
+    "rule": "Edit(~/.claude/settings.system.json)",
+    "reason": "points at LifeOS internals that LifeOS's own uninstall removes"
+  },
+  {
+    "bucket": "ask",
+    "rule": "Edit(~/.config/LIFEOS/USER/CONFIG/settings.user.json)",
+    "reason": "points at LifeOS internals that LifeOS's own uninstall removes"
+  }
+]

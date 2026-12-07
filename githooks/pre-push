@@ -1,0 +1,4 @@
+#!/bin/sh
+# Refuses a push unless `bin/jetos check` passes on exactly what is being pushed (ISA ISC-8).
+# Turn it on once per clone: git config core.hooksPath githooks
+exec python3 "$(git rev-parse --show-toplevel)/bin/jetos" pre-push "$@"

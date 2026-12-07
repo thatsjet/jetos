@@ -1,0 +1,166 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: JetOS capture connector. A public HTTPS MCP endpoint (Lambda Function URL) that can only add notes to an S3 inbox.
+
+Parameters:
+  TokenSha256:
+    Type: String
+    NoEcho: true
+    AllowedPattern: "[0-9a-f]{64}"
+    Description: SHA-256 (hex) of the bearer token Claude sends. The token itself stays in the user's Keychain and the claude.ai connector.
+
+Resources:
+  InboxBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  InboxBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref InboxBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt InboxBucket.Arn
+              - !Sub "${InboxBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+          - Sid: ConnectorCannotReadListOrDelete
+            Effect: Deny
+            Principal:
+              AWS: !GetAtt FunctionRole.Arn
+            Action:
+              - s3:GetObject
+              - s3:GetObjectVersion
+              - s3:DeleteObject
+              - s3:DeleteObjectVersion
+              - s3:ListBucket
+              - s3:ListBucketVersions
+            Resource:
+              - !GetAtt InboxBucket.Arn
+              - !Sub "${InboxBucket.Arn}/*"
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/jetos-capture
+      RetentionInDays: 30
+
+  FunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: capture-write-only
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: AddNotesToInboxOnly
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${InboxBucket.Arn}/inbox/*"
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt LogGroup.Arn
+
+  InboxReader:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: jetos-inbox-reader
+      Policies:
+        - PolicyName: read-inbox-only
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListInboxOnly
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt InboxBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix:
+                      - inbox/
+                      - inbox/*
+              - Sid: ReadInboxOnly
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${InboxBucket.Arn}/inbox/*"
+
+  Function:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: jetos-capture
+      Description: JetOS capture connector (MCP over HTTPS). bin/deploy.sh uploads the code.
+      Runtime: python3.13
+      Architectures:
+        - arm64
+      Handler: server.lambda_handler
+      MemorySize: 256
+      Timeout: 10
+      Role: !GetAtt FunctionRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref LogGroup
+      Environment:
+        Variables:
+          BUCKET: !Ref InboxBucket
+          TOKEN_SHA256: !Ref TokenSha256
+      Code:
+        ZipFile: |
+          def lambda_handler(event, context):
+              return {"statusCode": 503, "body": "code not uploaded yet"}
+
+  FunctionUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      AuthType: NONE
+      TargetFunctionArn: !GetAtt Function.Arn
+
+  PublicUrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunctionUrl
+      FunctionName: !Ref Function
+      Principal: "*"
+      FunctionUrlAuthType: NONE
+
+Outputs:
+  ConnectorUrl:
+    Description: Paste this into claude.ai > Settings > Connectors > Add custom connector.
+    Value: !Sub "${FunctionUrl.FunctionUrl}mcp"
+  BucketName:
+    Value: !Ref InboxBucket
+  FunctionRoleArn:
+    Value: !GetAtt FunctionRole.Arn
+  InboxReaderArn:
+    Description: Read-only IAM user for scheduled pulls (bin/make-reader-key.sh gives a machine its key).
+    Value: !GetAtt InboxReader.Arn

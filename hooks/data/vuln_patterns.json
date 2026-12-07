@@ -1,0 +1,94 @@
+{
+  "_note": "Ported from claude_secure_coder VulnPatterns.yaml (LifeOS hooks/csc/lib). Python re syntax; (?i)/(?is) rules were silently dropped by the TypeScript regex engine and are live here.",
+  "secrets": [
+    {"id": "anthropic_api_key", "pattern": "sk-ant-(?:api03-)?[A-Za-z0-9_-]{32,}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "Anthropic API key literal"},
+    {"id": "openai_api_key_legacy", "pattern": "sk-[A-Za-z0-9]{48}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "OpenAI API key (legacy 51-char form)"},
+    {"id": "openai_project_key", "pattern": "sk-proj-[A-Za-z0-9_-]{40,}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "OpenAI project-scoped key"},
+    {"id": "openai_org_key", "pattern": "sk-(?:org|svcacct)-[A-Za-z0-9_-]{20,}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "OpenAI organisation or service-account key"},
+    {"id": "aws_access_key", "pattern": "AKIA[0-9A-Z]{16}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "AWS access key ID"},
+    {"id": "aws_session_key", "pattern": "ASIA[0-9A-Z]{16}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "AWS session key ID"},
+    {"id": "aws_secret_access_key", "pattern": "(?i)aws(.{0,20})?(secret|access).{0,20}?[\"'=:\\s]+([A-Za-z0-9/+=]{40})", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "AWS secret access key in literal context"},
+    {"id": "stripe_live_key", "pattern": "sk_live_[A-Za-z0-9]{24,}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "Stripe live secret key"},
+    {"id": "stripe_test_key", "pattern": "sk_test_[A-Za-z0-9]{24,}", "severity": "HIGH", "action": "deny", "cwe": "CWE-798", "description": "Stripe test secret key"},
+    {"id": "stripe_restricted_key", "pattern": "rk_(?:live|test)_[A-Za-z0-9]{24,}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "Stripe restricted key"},
+    {"id": "stripe_publishable_live", "pattern": "pk_live_[A-Za-z0-9]{24,}", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-200", "description": "Stripe live publishable key (low-risk; advisory)"},
+    {"id": "stripe_webhook_secret", "pattern": "whsec_[A-Za-z0-9]{32,}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "Stripe webhook signing secret"},
+    {"id": "github_pat_classic", "pattern": "ghp_[A-Za-z0-9]{36,}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "GitHub classic personal access token"},
+    {"id": "github_pat_finegrained", "pattern": "github_pat_[A-Za-z0-9_]{60,}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "GitHub fine-grained personal access token"},
+    {"id": "github_oauth_token", "pattern": "gho_[A-Za-z0-9]{36,}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "GitHub OAuth access token"},
+    {"id": "github_user_to_server_token", "pattern": "ghu_[A-Za-z0-9]{36,}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "GitHub user-to-server token"},
+    {"id": "github_server_to_server_token", "pattern": "ghs_[A-Za-z0-9]{36,}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "GitHub server-to-server token"},
+    {"id": "github_refresh_token", "pattern": "ghr_[A-Za-z0-9]{36,}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "GitHub refresh token"},
+    {"id": "slack_bot_token", "pattern": "xoxb-[0-9]{10,}-[0-9]{10,}-[A-Za-z0-9]{20,}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "Slack bot token"},
+    {"id": "slack_user_token", "pattern": "xoxp-[0-9]{10,}-[0-9]{10,}-[0-9]{10,}-[A-Za-z0-9]{20,}", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "Slack user token"},
+    {"id": "slack_app_token", "pattern": "xapp-[0-9]+-[A-Z0-9]+-[0-9]+-[A-Za-z0-9]+", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "Slack app-level token"},
+    {"id": "slack_refresh_token", "pattern": "xoxe-[0-9]+-[0-9]+-[A-Za-z0-9-]+", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "Slack refresh token"},
+    {"id": "private_key_block_rsa", "pattern": "-----BEGIN RSA PRIVATE KEY-----", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "PEM-encoded RSA private key"},
+    {"id": "private_key_block_ec", "pattern": "-----BEGIN EC PRIVATE KEY-----", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "PEM-encoded EC private key"},
+    {"id": "private_key_block_dsa", "pattern": "-----BEGIN DSA PRIVATE KEY-----", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "PEM-encoded DSA private key"},
+    {"id": "private_key_block_openssh", "pattern": "-----BEGIN OPENSSH PRIVATE KEY-----", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "OpenSSH private key block"},
+    {"id": "private_key_block_pgp", "pattern": "-----BEGIN PGP PRIVATE KEY BLOCK-----", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "PGP private key block"},
+    {"id": "private_key_block_generic", "pattern": "-----BEGIN PRIVATE KEY-----", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "PKCS#8 private key block"},
+    {"id": "db_url_postgres", "pattern": "postgres(?:ql)?(?:\\+[a-z]+)?://[^\\s:@/]+:[^\\s:@/]+@[^\\s/]+", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "Postgres connection URL with embedded password"},
+    {"id": "db_url_mysql", "pattern": "mysql(?:\\+[a-z]+)?://[^\\s:@/]+:[^\\s:@/]+@[^\\s/]+", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "MySQL connection URL with embedded password"},
+    {"id": "db_url_mongodb", "pattern": "mongodb(?:\\+srv)?://[^\\s:@/]+:[^\\s:@/]+@[^\\s/]+", "severity": "CRITICAL", "action": "deny", "cwe": "CWE-798", "description": "MongoDB connection URL with embedded password"},
+    {"id": "jwt_signing_secret_literal", "pattern": "(?i)(?:jwt|jwt[_-]?secret|jwt[_-]?signing[_-]?key|jwt[_-]?key)\\s*[:=]\\s*[\"'][A-Za-z0-9_./+=-]{16,}[\"']", "severity": "HIGH", "action": "deny", "cwe": "CWE-798", "description": "JWT signing secret hard-coded in source"},
+    {"id": "generic_password_assignment", "pattern": "(?i)(?:password|passwd|pwd)\\s*[:=]\\s*[\"'][^\"'\\s]{8,}[\"']", "severity": "HIGH", "action": "alert", "cwe": "CWE-798", "description": "Likely hard-coded password — verify it is a placeholder before merging"}
+  ],
+  "dangerous_apis": {
+  "typescript": [
+      {"id": "ts_eval_call", "pattern": "\\beval\\s*\\(", "severity": "HIGH", "action": "alert", "cwe": "CWE-95", "description": "Direct eval() — arbitrary code execution risk"},
+      {"id": "ts_function_constructor", "pattern": "\\bnew\\s+Function\\s*\\(", "severity": "HIGH", "action": "alert", "cwe": "CWE-95", "description": "Function constructor — arbitrary code execution risk"},
+      {"id": "ts_settimeout_string", "pattern": "set(?:Timeout|Interval)\\s*\\(\\s*[\"']", "severity": "HIGH", "action": "alert", "cwe": "CWE-95", "description": "setTimeout/setInterval with a string body — implicit eval"},
+      {"id": "ts_child_process_exec", "pattern": "(?:child_process|cp)\\.exec\\s*\\(", "severity": "HIGH", "action": "alert", "cwe": "CWE-78", "description": "child_process.exec — shell-injectable; prefer execFile"},
+      {"id": "ts_child_process_exec_sync", "pattern": "(?:child_process|cp)\\.execSync\\s*\\(", "severity": "HIGH", "action": "alert", "cwe": "CWE-78", "description": "child_process.execSync — shell-injectable; prefer execFileSync"},
+      {"id": "ts_vm_run_in_this_context", "pattern": "vm\\.runInThisContext\\s*\\(", "severity": "HIGH", "action": "alert", "cwe": "CWE-95", "description": "vm.runInThisContext — code execution in current scope"},
+      {"id": "ts_vm_run_in_new_context", "pattern": "vm\\.runInNewContext\\s*\\(", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-95", "description": "vm.runInNewContext — sandboxed code exec; verify input is trusted"},
+      {"id": "ts_dangerously_set_inner_html", "pattern": "dangerouslySetInnerHTML", "severity": "HIGH", "action": "alert", "cwe": "CWE-79", "description": "React dangerouslySetInnerHTML — XSS sink unless input is sanitised"}
+    ],
+  "python": [
+      {"id": "py_eval_call", "pattern": "(?<![A-Za-z0-9_.])eval\\s*\\(", "severity": "HIGH", "action": "alert", "cwe": "CWE-95", "description": "Python eval() — arbitrary code execution risk"},
+      {"id": "py_exec_call", "pattern": "(?<![A-Za-z0-9_.])exec\\s*\\(", "severity": "HIGH", "action": "alert", "cwe": "CWE-95", "description": "Python exec() — arbitrary code execution risk"},
+      {"id": "py_pickle_loads", "pattern": "pickle\\.loads\\s*\\(", "severity": "HIGH", "action": "alert", "cwe": "CWE-502", "description": "pickle.loads on untrusted data — arbitrary code execution"},
+      {"id": "py_pickle_load", "pattern": "pickle\\.load\\s*\\(", "severity": "HIGH", "action": "alert", "cwe": "CWE-502", "description": "pickle.load on untrusted file — arbitrary code execution"},
+      {"id": "py_cpickle_loads", "pattern": "cPickle\\.loads\\s*\\(", "severity": "HIGH", "action": "alert", "cwe": "CWE-502", "description": "cPickle.loads — arbitrary code execution"},
+      {"id": "py_subprocess_shell_true", "pattern": "subprocess\\.[A-Za-z_]+\\([^\\)]*shell\\s*=\\s*True", "severity": "HIGH", "action": "alert", "cwe": "CWE-78", "description": "subprocess with shell=True — shell-injectable"},
+      {"id": "py_os_system", "pattern": "(?<![A-Za-z0-9_.])os\\.system\\s*\\(", "severity": "HIGH", "action": "alert", "cwe": "CWE-78", "description": "os.system — shell-injectable; prefer subprocess with a list arg"},
+      {"id": "py_os_popen", "pattern": "(?<![A-Za-z0-9_.])os\\.popen\\s*\\(", "severity": "HIGH", "action": "alert", "cwe": "CWE-78", "description": "os.popen — shell-injectable"},
+      {"id": "py_yaml_load_unsafe", "pattern": "yaml\\.load\\s*\\((?![^\\)]*(?:SafeLoader|CSafeLoader|Loader\\s*=\\s*yaml\\.SafeLoader))", "severity": "HIGH", "action": "alert", "cwe": "CWE-502", "description": "yaml.load without SafeLoader — arbitrary object construction"},
+      {"id": "py_marshal_loads", "pattern": "marshal\\.loads\\s*\\(", "severity": "HIGH", "action": "alert", "cwe": "CWE-502", "description": "marshal.loads on untrusted data — arbitrary code execution"},
+      {"id": "py_shelve_open", "pattern": "shelve\\.open\\s*\\(", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-502", "description": "shelve.open uses pickle internally — risky on untrusted files"}
+    ],
+  "bash": [
+      {"id": "bash_eval", "pattern": "(^|[\\s;&|`(])eval\\s+", "severity": "HIGH", "action": "alert", "cwe": "CWE-78", "description": "Shell eval — arbitrary command execution"},
+      {"id": "bash_dash_c_double_quoted_var", "pattern": "(?:bash|sh|zsh)\\s+-c\\s+\"[^\"]*\\$", "severity": "HIGH", "action": "alert", "cwe": "CWE-78", "description": "shell -c with double-quoted string containing variable expansion"},
+      {"id": "bash_unquoted_command_var", "pattern": "(^|[\\n;&|])\\s*\\$[A-Za-z_][A-Za-z0-9_]*(\\s|$)", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-78", "description": "Unquoted variable used as command — vulnerable to word splitting"},
+      {"id": "bash_curl_pipe_to_shell", "pattern": "curl[^|]*\\|\\s*(?:bash|sh|zsh)", "severity": "HIGH", "action": "alert", "cwe": "CWE-494", "description": "curl piped directly to shell — code execution from network"},
+      {"id": "bash_wget_pipe_to_shell", "pattern": "wget[^|]*\\|\\s*(?:bash|sh|zsh)", "severity": "HIGH", "action": "alert", "cwe": "CWE-494", "description": "wget piped directly to shell — code execution from network"}
+    ],
+  "sql": [
+      {"id": "sql_select_concat", "pattern": "(?is)\\bSELECT\\b[^;]{0,200}(?:\\+\\s*[\"'`]|\\|\\|\\s*[\"'`]|format\\s*\\(|f[\"'`])", "severity": "HIGH", "action": "alert", "cwe": "CWE-89", "description": "SELECT statement near string concatenation/format — SQLi risk"},
+      {"id": "sql_insert_concat", "pattern": "(?is)\\bINSERT\\s+INTO\\b[^;]{0,200}(?:\\+\\s*[\"'`]|\\|\\|\\s*[\"'`]|format\\s*\\(|f[\"'`])", "severity": "HIGH", "action": "alert", "cwe": "CWE-89", "description": "INSERT statement near string concatenation/format — SQLi risk"},
+      {"id": "sql_update_concat", "pattern": "(?is)\\bUPDATE\\b[^;]{0,200}(?:\\+\\s*[\"'`]|\\|\\|\\s*[\"'`]|format\\s*\\(|f[\"'`])", "severity": "HIGH", "action": "alert", "cwe": "CWE-89", "description": "UPDATE statement near string concatenation/format — SQLi risk"},
+      {"id": "sql_delete_concat", "pattern": "(?is)\\bDELETE\\s+FROM\\b[^;]{0,200}(?:\\+\\s*[\"'`]|\\|\\|\\s*[\"'`]|format\\s*\\(|f[\"'`])", "severity": "HIGH", "action": "alert", "cwe": "CWE-89", "description": "DELETE statement near string concatenation/format — SQLi risk"}
+    ],
+  "generic": [
+  
+    ]
+  },
+  "weak_crypto": [
+    {"id": "md5_password_call", "pattern": "(?i)md5\\s*\\([^)]*(?:password|passwd|pwd|secret)[^)]*\\)", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-327", "description": "MD5 used near password material — broken for password hashing"},
+    {"id": "sha1_password_call", "pattern": "(?i)sha1\\s*\\([^)]*(?:password|passwd|pwd|secret)[^)]*\\)", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-327", "description": "SHA-1 used near password material — broken for password hashing"},
+    {"id": "hashlib_md5_password", "pattern": "(?i)hashlib\\.md5\\s*\\([^)]*(?:password|passwd|pwd|secret)[^)]*\\)", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-327", "description": "hashlib.md5 used near password material — use bcrypt/argon2/scrypt"},
+    {"id": "hashlib_sha1_password", "pattern": "(?i)hashlib\\.sha1\\s*\\([^)]*(?:password|passwd|pwd|secret)[^)]*\\)", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-327", "description": "hashlib.sha1 used near password material — use bcrypt/argon2/scrypt"},
+    {"id": "cipher_des", "pattern": "(?i)\\b(?:DES-(?:EDE3?|CBC|ECB)|3DES|TripleDES|DES_CBC|DES_ECB)\\b", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-327", "description": "DES/3DES reference — deprecated cipher; prefer AES-GCM"},
+    {"id": "cipher_rc4", "pattern": "(?i)\\b(?:RC4|ARC4|ARCFOUR)\\b", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-327", "description": "RC4 reference — broken stream cipher"},
+    {"id": "cipher_ecb_mode", "pattern": "(?i)(?:AES|DES)[-_/.]?ECB", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-327", "description": "ECB mode reference — leaks plaintext patterns; use GCM/CBC+HMAC"},
+    {"id": "cipher_blowfish", "pattern": "(?i)\\bBlowfish\\b", "severity": "LOW", "action": "alert", "cwe": "CWE-327", "description": "Blowfish reference — small block size; prefer AES"},
+    {"id": "js_math_random_security", "pattern": "(?i)Math\\.random\\s*\\([^)]*\\)[^;\\n]{0,80}(?:token|secret|password|nonce|otp|salt|csrf|sessionid|session_id|api[_-]?key)", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-338", "description": "Math.random used near security token — non-CSPRNG"},
+    {"id": "js_math_random_security_reverse", "pattern": "(?i)(?:token|secret|password|nonce|otp|salt|csrf|sessionid|session_id|api[_-]?key)[^;\\n]{0,80}Math\\.random\\s*\\(", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-338", "description": "Math.random used near security token — non-CSPRNG"},
+    {"id": "py_random_random_security", "pattern": "(?i)random\\.random\\s*\\([^)]*\\)[^;\\n]{0,80}(?:token|secret|password|nonce|otp|salt|csrf|session)", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-338", "description": "random.random used near security token — use secrets module"},
+    {"id": "py_random_random_security_reverse", "pattern": "(?i)(?:token|secret|password|nonce|otp|salt|csrf|session)[^;\\n]{0,80}random\\.random\\s*\\(", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-338", "description": "random.random used near security token — use secrets module"},
+    {"id": "py_random_choice_security", "pattern": "(?i)random\\.(?:choice|choices|randint|randrange)\\s*\\([^)]*\\)[^;\\n]{0,80}(?:token|secret|password|nonce|otp|salt|csrf|session)", "severity": "MEDIUM", "action": "alert", "cwe": "CWE-338", "description": "random.choice/randint used near security token — use secrets module"}
+  ]
+}

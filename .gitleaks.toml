@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Detection patterns, not secrets: the rule table hooks/vuln_pattern.py matches against"
+paths = ['''hooks/data/vuln_patterns\.json''']

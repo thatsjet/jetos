@@ -1,0 +1,101 @@
+{
+ "source": "JetOS's own list of words and stock phrases that read as machine-written prose, chosen for JetOS. hooks/reply_format.py flags the first one a reply uses outside code, blockquotes and quotes. vocab_regex is matched case-insensitively; each collocation's flags may hold 'i'.",
+ "vocab_regex": "\\b(?:delv(?:e|es|ed|ing)|tapestr(?:y|ies)|testament|multifaceted|meticulous(?:ly)?|seamless(?:ly)?|holistic(?:ally)?|synerg(?:y|ies|istic)|paradigms?|plethora|myriad|bustling|vibrant|intricac(?:y|ies)|nuanced|pivotal|paramount|realms?|embark(?:s|ed|ing)?|unleash(?:es|ed|ing)?|elevat(?:e|es|ed|ing)|empower(?:s|ed|ing|ment)?|foster(?:s|ed|ing)?|harness(?:es|ed|ing)?|streamlin(?:e|es|ed|ing)|supercharg(?:e|es|ed|ing)|game[- ]chang(?:er|ers|ing)|cutting[- ]edge|groundbreaking|transformative|revolutioniz(?:e|es|ed|ing)|showcas(?:e|es|ed|ing)|boasts|nestled|enigmatic|captivating|commendable|noteworthy|invaluable|indispensable|unwavering|ever[- ]evolving|ever[- ]changing|beacon|symphony|labyrinth(?:ine)?|kaleidoscop(?:e|ic)|interplay|juxtaposition|resonat(?:e|es|ed|ing)|bolster(?:s|ed|ing)?|spearhead(?:s|ed|ing)?|garner(?:s|ed|ing)?|elucidat(?:e|es|ed|ing)|endeavou?rs?|utiliz(?:e|es|ed|ing|ation)|furthermore|moreover|arguably|crucially|thrilled|unparalleled|top[- ]notch|world[- ]class|bespoke|synergize|actionable insights?|deep[- ]dives?)\\b",
+ "collocations": [
+  {
+   "label": "it's worth noting",
+   "pattern": "\\b(?:it'?s|it\\s+is)\\s+worth\\s+(?:noting|mentioning|pointing\\s+out)\\b",
+   "flags": "i"
+  },
+  {
+   "label": "it's important to note",
+   "pattern": "\\b(?:it'?s|it\\s+is)\\s+(?:important|crucial|essential)\\s+to\\s+(?:note|remember)\\b",
+   "flags": "i"
+  },
+  {
+   "label": "in today's ... world",
+   "pattern": "\\bin\\s+today'?s\\s+(?:fast[- ]paced|digital|modern|ever[- ]\\w+)\\s+(?:world|age|era|landscape)\\b",
+   "flags": "i"
+  },
+  {
+   "label": "let's dive in",
+   "pattern": "\\b(?:let'?s|let\\s+us)\\s+(?:dive|jump)\\s+(?:in|into|right\\s+in)\\b",
+   "flags": "i"
+  },
+  {
+   "label": "I hope this helps",
+   "pattern": "\\bI\\s+hope\\s+(?:this|that)\\s+(?:helps|clarifies|was\\s+helpful)\\b",
+   "flags": "i"
+  },
+  {
+   "label": "great question",
+   "pattern": "\\b(?:great|excellent|fantastic)\\s+question\\b",
+   "flags": "i"
+  },
+  {
+   "label": "not only ... but also",
+   "pattern": "\\bnot\\s+only\\b[^.?!\\n]{1,80}\\bbut\\s+also\\b",
+   "flags": "i"
+  },
+  {
+   "label": "at the end of the day",
+   "pattern": "\\bat\\s+the\\s+end\\s+of\\s+the\\s+day\\b",
+   "flags": "i"
+  },
+  {
+   "label": "plays a crucial role",
+   "pattern": "\\bplays?\\s+an?\\s+(?:crucial|vital|pivotal|key|critical)\\s+role\\b",
+   "flags": "i"
+  },
+  {
+   "label": "navigate the complexities",
+   "pattern": "\\bnavigat(?:e|es|ing)\\s+the\\s+(?:complexities|intricacies|nuances)\\b",
+   "flags": "i"
+  },
+  {
+   "label": "serves as a reminder",
+   "pattern": "\\bserves?\\s+as\\s+a\\s+(?:reminder|testament)\\b",
+   "flags": "i"
+  },
+  {
+   "label": "feel free to",
+   "pattern": "\\bfeel\\s+free\\s+to\\b",
+   "flags": "i"
+  },
+  {
+   "label": "as an AI",
+   "pattern": "\\bas\\s+an\\s+AI\\b",
+   "flags": "i"
+  },
+  {
+   "label": "unlock the potential",
+   "pattern": "\\bunlock(?:s|ing)?\\s+(?:the|its|your)\\s+(?:full\\s+)?potential\\b",
+   "flags": "i"
+  },
+  {
+   "label": "in conclusion",
+   "pattern": "\\b(?:in\\s+conclusion|in\\s+summary|to\\s+sum\\s+up)\\b",
+   "flags": "i"
+  },
+  {
+   "label": "rest assured",
+   "pattern": "\\brest\\s+assured\\b",
+   "flags": "i"
+  },
+  {
+   "label": "without further ado",
+   "pattern": "\\bwithout\\s+further\\s+ado\\b",
+   "flags": "i"
+  },
+  {
+   "label": "a rich history",
+   "pattern": "\\ba\\s+rich\\s+(?:history|heritage|legacy)\\b",
+   "flags": "i"
+  },
+  {
+   "label": "Certainly! / Absolutely!",
+   "pattern": "(?:^|[.!?]\\s+)(?:certainly|absolutely|of\\s+course)!",
+   "flags": "i"
+  }
+ ]
+}

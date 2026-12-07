@@ -1,0 +1,220 @@
+{
+ "about": "JetOS's rules for hooks/security_pipeline.py. Bash rules are case-insensitive regexes matched against each simple command of a line, after its command word is found (leading VAR=value, sudo, env, xargs and the like skipped) and its quotes removed; redirections follow the words as op+target. {{NAME}} inserts a fragment. scope 'line' matches the raw line instead. Path rules are globs: ~ is home, * stays in one folder, ** crosses folders, a trailing / covers the whole folder.",
+ "fragments": {
+  "END": "(?=\\s|$)",
+  "RECURSIVE": "(?=(?:.*\\s)?(?:-(?=[a-z]*r)[a-z]+|--recursive)(?=\\s|$))",
+  "ROOT": "/+(?:\\*|\\.|(?:system|library|applications|users|volumes|usr|bin|sbin|etc|var|private|opt|cores|boot|lib|lib64|dev|proc|sys|srv|root|home)/*\\*?)?",
+  "HOME": "~[\\w.-]*|\\$HOME|\\$\\{HOME\\}|/Users/[^/\\s]+|/home/[^/\\s]+",
+  "HOMEDIR": "{{HOME}}/*(?:\\*|\\.)?",
+  "DELETER": "^(?:rm|unlink|shred|trash|mv)\\s(?:.*\\s)?",
+  "GIT": "^git(?:\\s+-c\\s+[^\\s-]\\S*|\\s+-{1,2}\\w[\\w-]*(?:=\\S+)?)*\\s+",
+  "FORCE": "(?=.*\\s(?:-(?=[a-z]*f)[a-z]+|--force(?:-with-lease|-if-includes)?(?:=\\S*)?)(?=\\s|$))",
+  "MAINREF": "(?:[^\\s:]*:)?(?:refs/heads/)?(?:main|master){{END}}",
+  "DISK": "/dev/(?:r?disk\\d|sd[a-z]|nvme\\d|hd[a-z]|vd[a-z]|xvd[a-z]|mmcblk\\d|md\\d|dm-\\d|mapper/)",
+  "DOTENV": "(?:\\S*/)?\\.env(?:\\.[\\w.-]+)?{{END}}"
+ },
+ "bash": {
+  "trusted": [
+   {
+    "pattern": "^(?:interceptor|playwright-cli|agent-browser|(?:npx|bunx|pnpm\\s+(?:exec|dlx))\\s+playwright){{END}}",
+    "reason": "Browser and app drivers: their arguments are page text, selectors and URLs, not shell."
+   }
+  ],
+  "blocked": [
+   {
+    "pattern": "^rm\\s{{RECURSIVE}}(?:.*\\s)?{{ROOT}}{{END}}",
+    "reason": "Recursive delete of the filesystem root or a top-level system folder."
+   },
+   {
+    "pattern": "^rm\\s{{RECURSIVE}}(?:.*\\s)?{{HOME}}/+(?:projects|code|src|dev|repos|git|work|documents|desktop|library|pictures|movies|music|\\.ssh|\\.gnupg|\\.config|\\.local|\\.aws|\\.kube)/*\\*?{{END}}",
+    "reason": "Recursive delete of a top-level home folder that holds work or config (projects, Documents, Library, .ssh, .config and the like)."
+   },
+   {
+    "pattern": "^rm\\s{{RECURSIVE}}(?:.*\\s)?{{HOMEDIR}}{{END}}",
+    "reason": "Recursive delete of a whole home folder."
+   },
+   {
+    "pattern": "^rm\\s{{RECURSIVE}}(?:.*\\s)?(?:{{HOME}})/+\\.claude(?:/\\S*)?{{END}}",
+    "reason": "Recursive delete in Claude Code's config folder (~/.claude), where its settings, hooks and memory live."
+   },
+   {
+    "pattern": "{{DELETER}}(?:{{HOME}})/+(?:\\.claude/+(?:settings(?:\\.local)?\\.json|claude\\.md|hooks(?:/\\S*)?)|\\.claude\\.json){{END}}",
+    "reason": "Deletes or replaces Claude Code's settings, its CLAUDE.md or a hook file."
+   },
+   {
+    "pattern": "{{DELETER}}(?:\\S*/)?[^\\s/]*security(?:[^\\s/]*/[^\\s/]*patterns?|[_-]?(?:patterns?|rules?))\\.(?:json|ya?ml|toml){{END}}",
+    "reason": "Deletes or replaces a security rules file."
+   },
+   {
+    "pattern": "{{DELETER}}(?:{{HOME}})/+\\.config/+jetos(?:/+(?:release-gate\\.json|protected-numbers))?/*\\*?{{END}}|^rm\\s{{RECURSIVE}}(?:.*\\s)?(?:{{HOME}})/+\\.config/+jetos/\\S*{{END}}",
+    "reason": "Deletes JetOS's data folder, something in it, or one of its guard files (release-gate.json, protected-numbers)."
+   },
+   {
+    "pattern": "^diskutil\\s+(?:(?:apfs|appleraid|cs|corestorage)\\s+)?(?:erase\\w*|zero\\w*|randomdisk|secureerase|reformat|partitiondisk|delete\\w*|splitpartition|mergepartitions|resizevolume){{END}}",
+    "reason": "Erases, zeroes or repartitions a disk or volume with diskutil."
+   },
+   {
+    "pattern": "^(?:mkfs(?:\\.\\w+)?|mke2fs|newfs(?:_\\w+)?|wipefs){{END}}",
+    "reason": "Formats or wipes a filesystem (mkfs, newfs, wipefs)."
+   },
+   {
+    "pattern": "^dd\\s(?:.*\\s)?of={{DISK}}|(?:^|\\s)\\d*(?:>>?|>\\||&>>?|<>){{DISK}}|^tee\\s(?:.*\\s)?{{DISK}}",
+    "reason": "Writes straight onto a disk device."
+   },
+   {
+    "pattern": "^dd\\s(?:.*\\s)?if=/dev/(?:zero|u?random){{END}}",
+    "reason": "dd from /dev/zero or /dev/random, the way disks and files are wiped (blocked even as a speed test)."
+   },
+   {
+    "pattern": "(?<![^\\s(){}|;&<>])([^\\s(){}|;&<>]{1,64})\\s*\\(\\s*\\)\\s*\\{[^}]{0,200}?\\1\\s*\\|\\s*\\1\\s*&|function\\s+([^\\s(){}|;&<>]{1,64})\\s*(?:\\(\\s*\\))?\\s*\\{[^}]{0,200}?\\2\\s*\\|\\s*\\2\\s*&",
+    "scope": "line",
+    "reason": "Fork bomb: a function that pipes into copies of itself until the machine stalls."
+   },
+   {
+    "pattern": "^(?:chmod|chown|chgrp)\\s{{RECURSIVE}}(?:.*\\s)?(?:{{ROOT}}|{{HOMEDIR}}){{END}}",
+    "reason": "Recursive permission or owner change on a whole home folder or the filesystem root."
+   },
+   {
+    "pattern": "^gh\\s+repo\\s+delete{{END}}|^gh\\s+api\\s(?=.*(?:-X\\s*|--method[\\s=]+)DELETE\\b)(?=.*\\brepos/[^/\\s]+/[^/\\s]+/?{{END}})",
+    "reason": "Deletes a GitHub repository."
+   },
+   {
+    "pattern": "^gh\\s+repo\\s+edit\\s(?:.*\\s)?--visibility(?:\\s+|=)public{{END}}|^gh\\s+api\\s(?=.*\\brepos/)(?=.*\\s(?:-f|-F|--field|--raw-field)\\s+(?:private=false|visibility=public){{END}})",
+    "reason": "Makes a GitHub repository public."
+   },
+   {
+    "pattern": "{{GIT}}push{{END}}(?:{{FORCE}}(?=.*\\s{{MAINREF}})|(?=.*\\s\\+{{MAINREF}}))",
+    "reason": "Force-push to main or master, which rewrites the history everyone else builds on."
+   }
+  ],
+  "confirm": [
+   {
+    "pattern": "^(?:(?:npm|pnpm|bun)\\s+publish|yarn\\s+(?:npm\\s+)?publish|twine\\s+upload|cargo\\s+publish|gem\\s+push|poetry\\s+publish|uv\\s+publish|flit\\s+publish|hatch\\s+publish){{END}}",
+    "reason": "Publishes a package to a public registry, which can't be taken back."
+   },
+   {
+    "pattern": "{{GIT}}push{{END}}(?=.*\\s(?:-d|--delete){{END}}|.*\\s:[^\\s:]+{{END}})",
+    "reason": "Deletes a branch or tag on the remote."
+   },
+   {
+    "pattern": "^aws\\s+s3\\s+(?:rm(?=.*\\s--recursive{{END}})|rb\\s)|^gsutil\\s+(?:-m\\s+)?rm(?=.*\\s-(?=[a-z]*r)[a-z]+{{END}})|^gcloud\\s+storage\\s+rm(?=.*\\s(?:-r|--recursive){{END}})",
+    "reason": "Bulk-deletes cloud storage (a bucket or everything under a prefix)."
+   },
+   {
+    "pattern": "^crontab\\s(?:.*\\s)?-(?=[a-z]*r)[a-z]+{{END}}",
+    "reason": "Removes every cron job for this user."
+   },
+   {
+    "pattern": "^find\\s+(?:{{ROOT}}|{{HOMEDIR}}){{END}}(?=.*\\s(?:-delete|-exec(?:dir)?\\s+rm|-ok\\s+rm){{END}})",
+    "reason": "find that deletes across a whole home folder or the filesystem root."
+   },
+   {
+    "pattern": "^gh\\s+repo\\s+create\\s(?:.*\\s)?--public{{END}}",
+    "reason": "Creates a public GitHub repository (with --push it publishes this code)."
+   }
+  ],
+  "alert": [
+   {
+    "pattern": "{{GIT}}push{{END}}(?:{{FORCE}}|(?=.*\\s\\+\\S))",
+    "reason": "Force-push, which rewrites history on the remote branch."
+   },
+   {
+    "pattern": "{{GIT}}(?:reset\\s(?:.*\\s)?--hard|clean\\s(?:.*\\s)?-(?=[a-z]*f)[a-z]+|checkout\\s(?:.*\\s)?--\\s+\\.|restore\\s(?:.*\\s)?\\.){{END}}",
+    "reason": "Discards uncommitted work (git reset --hard, git clean -f, or a checkout or restore of everything)."
+   },
+   {
+    "pattern": "\\bdrop\\s+(?:database|schema|table)\\b|\\btruncate\\s+(?:table\\s+)?[\\w.\\\"`]+",
+    "reason": "Destructive SQL: DROP DATABASE, SCHEMA or TABLE, or TRUNCATE."
+   },
+   {
+    "pattern": "^(?:(?:npx|bunx)\\s+|pnpm\\s+(?:exec|dlx)\\s+)?(?:terraform|tofu|terragrunt|pulumi|cdk|cdktf|sst)\\s(?:.*\\s)?-?destroy{{END}}|^kubectl\\s(?:.*\\s)?delete\\s+(?:namespaces?|ns|pvc?|persistentvolumes?|persistentvolumeclaims?|deployments?|statefulsets?|crds?|customresourcedefinitions?){{END}}|^aws\\s+cloudformation\\s+delete-stack{{END}}|^helm\\s+(?:uninstall|delete){{END}}",
+    "reason": "Tears down infrastructure (a terraform, pulumi or cdk destroy, a kubectl delete, a stack deletion)."
+   },
+   {
+    "pattern": "^curl{{END}}(?=.*\\s(?:(?-i:-X)\\s*(?:post|put|patch)|--request(?:\\s+|=)(?:post|put|patch)|(?-i:-[a-zA-Z]*[dFT])(?=\\s|$|[^a-zA-Z\\s])|--data(?:-\\w+)?(?=[\\s=]|$)|--form(?:-string)?(?=[\\s=]|$)|--upload-file(?=[\\s=]|$)|--json(?=[\\s=]|$)))|^wget{{END}}(?=.*\\s--(?:post-(?:data|file)|body-(?:data|file)|method(?:\\s+|=)(?:post|put|patch)))|^(?:http|https|xh|xhs)\\s+(?:-\\S+\\s+)*(?:post|put|patch){{END}}",
+    "reason": "Sends data out over HTTP (a curl, wget or httpie upload)."
+   },
+   {
+    "pattern": "^(?:nc|ncat|netcat|socat|telnet){{END}}",
+    "reason": "Opens a raw network connection (nc, ncat, socat or telnet)."
+   },
+   {
+    "pattern": "^(?:sendmail|mail|mailx|mutt|msmtp){{END}}",
+    "reason": "Sends mail from the command line."
+   },
+   {
+    "pattern": "^(?:python[\\d.]*\\s(?:-\\S+\\s)*?(?-i:-[a-zA-Z]*c)|(?:node|nodejs|bun)\\s(?:-\\S+\\s)*?(?:-e|--eval|-p|--print)|(?:ruby|perl|lua|osascript)\\s(?:-\\S+\\s)*?(?-i:-[a-zA-Z]*[eE])|php\\s(?:-\\S+\\s)*?-r|deno\\s+eval|(?:ba|z|da|k|fi|c|tc)?sh\\s(?:-\\S+\\s)*?(?-i:-[a-zA-Z]*c)){{END}}",
+    "reason": "Runs inline code through an interpreter (python -c, node -e, perl -e, sh -c and the like)."
+   },
+   {
+    "pattern": "^(?:printenv|env)(?:\\s+-\\S+)*$|^(?:set|export(?:\\s+-p)?|declare\\s+-[a-z]*[px][a-z]*|typeset(?:\\s+-[a-z]*[px][a-z]*)?|compgen\\s+-v)$",
+    "reason": "Prints every environment variable, secrets included."
+   },
+   {
+    "pattern": "^(?:cat|bat|less|more|head|tail|nl|tac|strings|xxd|od|hexdump|grep|egrep|fgrep|rg|ag|ack|awk|gawk|sed|cut|sort|uniq|jq|yq|source|\\.|cp|scp|base64|open|code|vi|vim|nvim|nano|emacs)\\s(?:.*\\s)?{{DOTENV}}|(?:^|\\s)\\d*<{{DOTENV}}",
+    "reason": "Reads a .env file, which can put its secrets in the transcript."
+   }
+  ]
+ },
+ "paths": {
+  "zeroAccess": [
+   "~/.ssh/id_*",
+   "~/.ssh/*.pem",
+   "~/.ssh/*.key",
+   "~/.aws/credentials",
+   "~/.gnupg/private-keys-v1.d/**",
+   "~/.gnupg/secring.gpg",
+   "**/service-account*.json",
+   "~/.config/gcloud/application_default_credentials.json",
+   "~/.config/gcloud/legacy_credentials/**",
+   "~/.config/gh/hosts.yml",
+   "~/.netrc",
+   "~/.git-credentials",
+   "~/.docker/config.json",
+   "~/.kube/config",
+   "~/.pypirc",
+   "~/Library/Keychains/**",
+   "/etc/ssh/ssh_host_*_key",
+   "/private/etc/ssh/ssh_host_*_key"
+  ],
+  "readOnly": [
+   "/etc/**",
+   "/private/etc/**",
+   "/System/**",
+   "/bin/**",
+   "/sbin/**",
+   "/usr/bin/**",
+   "/usr/sbin/**",
+   "/usr/lib/**",
+   "~/.claude/hooks/**",
+   "~/.claude/**/security/**",
+   "~/.local/state/jetos/hooks.jsonl",
+   "~/.config/jetos/release-gate.json",
+   "~/.config/jetos/protected-numbers"
+  ],
+  "noDelete": [
+   "~/.claude/**",
+   "~/.config/jetos/**",
+   "~/.ssh/**",
+   "~/.gnupg/**"
+  ],
+  "confirmAccess": [
+   "~/.claude/.mcp.json",
+   "~/.claude.json",
+   "~/.config/jetos/protected-numbers"
+  ],
+  "confirmWrite": [
+   "~/.claude/settings.json",
+   "~/.claude/settings.local.json",
+   "~/.claude/CLAUDE.md",
+   "**/.git/hooks/**",
+   "**/.git/config"
+  ],
+  "alertAccess": [
+   "**/.env",
+   "**/.env.*",
+   "**/.envrc",
+   "**/.npmrc"
+  ]
+ }
+}
