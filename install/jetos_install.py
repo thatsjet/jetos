@@ -26,6 +26,11 @@ What it manages, and nothing else:
     a key. A file that isn't a JSON object is refused.
   * ~/.local/bin/jetos, user scope only ("launcher"): a link to bin/jetos, so skills and agents can run `jetos`
     from any repo. Something else already there is left alone.
+  * LM Studio's server at login, user scope only ("lmstudio"): when LM Studio's CLI is at ~/.lmstudio/bin/lms, the
+    LaunchAgent ~/Library/LaunchAgents/com.jetos.lmstudio-server.plist runs `lms server start` once at login on
+    the loopback port memory/jetos_embed.py calls, so memory recall's meaning survives a reboot. It is loaded
+    with launchctl bootstrap; a changed one is reloaded. A file there that isn't this agent is left alone.
+    Uninstall boots it out and removes it, which leaves a running server running. No LM Studio: nothing.
 It checks, without changing, what it can't or shouldn't create: the phone guard's protected numbers, the
 memory core, gitleaks, and the inbox pull job.
 
@@ -37,6 +42,7 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import re
 import shlex
 import shutil
@@ -46,7 +52,11 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "memory"))
+import jetos_embed  # noqa: E402  (the loopback address memory recall calls, which the LM Studio agent serves)
+
 MARKER = "# jetos"
+LMSTUDIO_LABEL = "com.jetos.lmstudio-server"
 
 # event -> [(matcher or None, hook file, timeout seconds)], in the order Claude Code should run them.
 MANIFEST = {
@@ -73,12 +83,13 @@ MANIFEST = {
     "Stop": [(None, "reply_format.py", 5), (None, "voice_reply.py", 5), (None, "verification_gate.py", 15),
              (None, "isa_sync.py", 10)],
 }
-COMPONENTS = ("hooks", "statusline", "pstack", "skills", "claude-md", "permissions", "launcher", "settings")
+COMPONENTS = ("hooks", "statusline", "pstack", "skills", "claude-md", "permissions", "launcher", "settings",
+              "lmstudio")
 # laptop: a personal machine. server: always on (doctor checks it never sleeps). work: an employer's machine, where
 # this clone refuses every push so nothing from that machine can reach the repo (ISC-40).
 ROLES = ("laptop", "server", "work")
-# A project keeps its own CLAUDE.md, and permission rules and the launcher are machine-wide: user scope only.
-USER_ONLY = ("claude-md", "permissions", "launcher", "settings")
+# A project keeps its own CLAUDE.md, and permission rules, the launcher and LM Studio are machine-wide: user scope only.
+USER_ONLY = ("claude-md", "permissions", "launcher", "settings", "lmstudio")
 CLAUDE_MD = ("claude", "CLAUDE.md")
 PSTACK_MARKET, PSTACK_PLUGIN = "open-pstack", "pstack@open-pstack"
 # component -> (marketplace name, plugin id, folder under the repo root). Both are local plugin folders, so
@@ -456,6 +467,111 @@ def uninstall_launcher(home: str, root: str, dry: bool, out) -> None:
         print(f"  {'would remove' if dry else 'removed   '} {home_form(target)} (JetOS's launcher)", file=out)
 
 
+def default_launchctl(argv) -> int:
+    """`launchctl ...`'s exit code; 1 when it can't run. Tests pass a stand-in instead."""
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=30).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return 1
+
+
+def lms_path(home: str) -> str | None:
+    """LM Studio's CLI, where LM Studio installs it for this user, or None when LM Studio isn't installed."""
+    path = os.path.join(home, ".lmstudio", "bin", "lms")
+    return path if os.path.isfile(path) and os.access(path, os.X_OK) else None
+
+
+def lmstudio_agent_path(home: str) -> str:
+    return os.path.join(home, "Library", "LaunchAgents", f"{LMSTUDIO_LABEL}.plist")
+
+
+def state_dir(home: str) -> str:
+    """JetOS's state folder, by hooks/jetos_hook.py's rule, for this home."""
+    return os.environ.get("JETOS_STATE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.join(home, ".local", "state"), "jetos")
+
+
+def lmstudio_agent(home: str, lms: str) -> bytes:
+    """The LaunchAgent: `lms server start` once at login, on the address memory recall calls. No KeepAlive: the
+    command starts LM Studio's server and exits."""
+    log = os.path.join(state_dir(home), "lmstudio-server.log")
+    return plistlib.dumps({
+        "Label": LMSTUDIO_LABEL,
+        "ProgramArguments": [lms, "server", "start", "--port", str(jetos_embed.PORT), "--bind", jetos_embed.HOST],
+        "RunAtLoad": True, "StandardOutPath": log, "StandardErrorPath": log})
+
+
+def is_our_agent(data: bytes) -> bool:
+    try:
+        return plistlib.loads(data).get("Label") == LMSTUDIO_LABEL
+    except Exception:  # plistlib raises several types for a file that isn't a plist dict
+        return False
+
+
+def read_bytes(path: str) -> bytes | None:
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def install_lmstudio(home: str, dry: bool, out, launchctl) -> int:
+    """Write and load the LM Studio LaunchAgent when LM Studio is installed. 0 when done, unchanged or not
+    applicable; 1 when launchd refused it."""
+    target = lmstudio_agent_path(home)
+    shown = home_form(target)
+    lms = lms_path(home)
+    if lms is None:
+        print(f"  skipped    {shown}: LM Studio isn't installed (no ~/.lmstudio/bin/lms), so memory recall uses "
+              "keywords only", file=out)
+        return 0
+    have, want = read_bytes(target), lmstudio_agent(home, lms)
+    if have is not None and not is_our_agent(have):
+        print(f"  skipped    {shown} is something else, so JetOS leaves it. Move it away to start LM Studio's "
+              "server at login.", file=out)
+        return 0
+    service = f"gui/{os.getuid()}/{LMSTUDIO_LABEL}"
+    loaded = launchctl(["launchctl", "print", service]) == 0
+    what = f"lms server start --port {jetos_embed.PORT} --bind {jetos_embed.HOST} at login"
+    if have == want and loaded:
+        print(f"  unchanged  {shown} ({what})", file=out)
+        return 0
+    if dry:
+        verb = "would write" if have is None else "would update" if have != want else "would load "
+        print(f"  {verb} {shown} ({what})", file=out)
+        return 0
+    if have != want:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        os.makedirs(state_dir(home), mode=0o700, exist_ok=True)  # launchd opens the log there, it can't make it
+        with open(target + ".tmp", "wb") as f:
+            f.write(want)
+        os.replace(target + ".tmp", target)
+        if loaded:
+            launchctl(["launchctl", "bootout", service])
+    if launchctl(["launchctl", "bootstrap", f"gui/{os.getuid()}", target]) != 0:
+        print(f"  failed     launchctl bootstrap gui/{os.getuid()} {shown} was refused. Try it by hand to see why.",
+              file=out)
+        return 1
+    print(f"  {'loaded    ' if have == want else 'wrote     '} {shown} ({what})", file=out)
+    return 0
+
+
+def uninstall_lmstudio(home: str, dry: bool, out, launchctl) -> None:
+    """Boot out and remove the LM Studio LaunchAgent when it is JetOS's. LM Studio's server keeps running."""
+    target = lmstudio_agent_path(home)
+    have = read_bytes(target)
+    if have is None:
+        return
+    if not is_our_agent(have):
+        print(f"  unchanged  {home_form(target)} isn't JetOS's, so it stays", file=out)
+        return
+    if not dry:
+        launchctl(["launchctl", "bootout", f"gui/{os.getuid()}/{LMSTUDIO_LABEL}"])  # not loaded is fine
+        os.unlink(target)
+    print(f"  {'would remove' if dry else 'removed   '} {home_form(target)} (LM Studio's server at login)", file=out)
+
+
 # LifeOS's launch agents, under its current name and its earlier one (PAI): the mini still ran com.pai.pulse,
 # failing and restarting about 40,000 times, at its 2026-12-07 switch-over.
 LIFEOS_AGENT_PREFIXES = ("com.lifeos.", "com.pai.")
@@ -589,7 +705,8 @@ def plugin_notes(home: str, root: str, components) -> list[str]:
     return notes
 
 
-def plan_and_apply(argv, home: str, root: str = ROOT, now: float | None = None, out=sys.stdout) -> int:
+def plan_and_apply(argv, home: str, root: str = ROOT, now: float | None = None, out=sys.stdout,
+                   launchctl=default_launchctl) -> int:
     now = time.time() if now is None else now
     args = list(argv)
     uninstall = args[:1] == ["uninstall"]
@@ -679,10 +796,13 @@ def plan_and_apply(argv, home: str, root: str = ROOT, now: float | None = None, 
         if uninstall:
             uninstall_claude_md(home, root, dry, out)
             uninstall_launcher(home, root, dry, out)
+            uninstall_lmstudio(home, dry, out, launchctl)
         elif "claude-md" in components:
             code = install_claude_md(home, root, now, dry, out)
         if not uninstall and "launcher" in components:
             code = max(code, install_launcher(home, root, dry, out))
+        if not uninstall and "lmstudio" in components:
+            code = max(code, install_lmstudio(home, dry, out, launchctl))
         if not uninstall and role_given:
             code = max(code, record_role(home, role, dry, out))
 

@@ -562,6 +562,17 @@ class Leftovers(MigrateCase):
         self.assertTrue(os.path.isfile(os.path.join(parked, "com.lifeos.workflows-extra.plist")))
         self.assertTrue(os.path.isfile(os.path.join(self.home, "Library", "LaunchAgents", "com.example.mine.plist")))
 
+    def test_jetos_own_agents_are_never_taken_for_lifeos(self):
+        self.agent("com.jetos.lmstudio-server.plist")
+        self.agent("com.jetos.capture-pull.plist")
+        code, out = self.run_it(apply=True)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("LifeOS launch agent", out)
+        self.assertFalse([line for line in out.splitlines() if "stopped com.jetos." in line])
+        self.assertFalse([c for c in self.launchctl_calls if "com.jetos." in c[-1]])
+        for name in ("com.jetos.lmstudio-server.plist", "com.jetos.capture-pull.plist"):
+            self.assertTrue(os.path.isfile(os.path.join(self.home, "Library", "LaunchAgents", name)))
+
     def test_a_recreated_lifeos_folder_is_parked_and_the_install_still_runs(self):
         code, out = self.run_it(apply=True, fake=FakeUninstaller(self.home, recreate=True))
         self.assertEqual(code, 0, out)

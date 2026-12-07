@@ -2,20 +2,49 @@
 import io
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 import jetos_install as ji  # noqa: E402
+import jetos_embed  # noqa: E402  (jetos_install put memory/ on the path)
 
 THEIRS = {"model": "opus", "permissions": {"allow": ["Bash(ls:*)"]},
           "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "their-hook.sh"}]}]},
           "statusLine": {"type": "command", "command": "their-statusline.sh"}}
+
+
+class FakeLaunchd:
+    """launchctl for the tests: records every call, answers `print` from what's loaded, and tracks bootstrap and
+    bootout. refuse makes bootstrap fail."""
+
+    def __init__(self):
+        self.calls, self.loaded, self.refuse = [], set(), False
+
+    def __call__(self, argv):
+        self.calls.append(list(argv))
+        verb, target = argv[1], argv[-1]
+        if verb == "print":
+            return 0 if target in self.loaded else 113
+        if verb == "bootstrap":
+            if self.refuse:
+                return 5
+            self.loaded.add(f"{argv[2]}/{os.path.basename(target)[:-len('.plist')]}")
+            return 0
+        if verb == "bootout":
+            self.loaded.discard(target)
+            return 0
+        raise AssertionError(f"unexpected launchctl call {argv}")
+
+    def changes(self):
+        return [c for c in self.calls if c[1] != "print"]
 
 
 class InstallerCase(unittest.TestCase):
@@ -31,8 +60,10 @@ class InstallerCase(unittest.TestCase):
             f.write("# JetOS\n")
         # The carried permission rules (ISC-33): the real files, so the "permissions" component has its input.
         shutil.copytree(os.path.join(HERE, "..", "permissions"), os.path.join(self.root, "install", "permissions"))
-        self.env = mock.patch.dict(os.environ, {"HOME": self.home, "JETOS_CONFIG_DIR": os.path.join(self.home, "cfg")})
+        self.env = mock.patch.dict(os.environ, {"HOME": self.home, "JETOS_CONFIG_DIR": os.path.join(self.home, "cfg"),
+                                                "JETOS_STATE_DIR": os.path.join(self.home, "state")})
         self.env.start()
+        self.launchd = FakeLaunchd()
 
     def tearDown(self):
         self.env.stop()
@@ -53,7 +84,7 @@ class InstallerCase(unittest.TestCase):
 
     def run_it(self, *argv):
         out = io.StringIO()
-        code = ji.plan_and_apply(list(argv), self.home, self.root, now=1765000000, out=out)
+        code = ji.plan_and_apply(list(argv), self.home, self.root, now=1765000000, out=out, launchctl=self.launchd)
         return code, out.getvalue()
 
     def jetos_commands(self, data):
@@ -598,6 +629,136 @@ class ClaudeMd(InstallerCase):
         self.assertEqual(ji.link_text(real_root, self.home), os.path.join(self.home, "linked", "jetos", "claude",
                                                                           "CLAUDE.md"))
         self.assertEqual(ji.link_text("/elsewhere/jetos", self.home), "/elsewhere/jetos/claude/CLAUDE.md")
+
+
+class LMStudioAgent(InstallerCase):
+    """The LaunchAgent that starts LM Studio's server at login, so memory recall keeps its meaning after a reboot.
+    LM Studio is a fake lms in the throwaway home; launchd is FakeLaunchd."""
+
+    def setUp(self):
+        super().setUp()
+        self.lms = os.path.join(self.home, ".lmstudio", "bin", "lms")
+        os.makedirs(os.path.dirname(self.lms))
+        with open(self.lms, "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(self.lms, 0o700)
+        self.service = f"gui/{os.getuid()}/com.jetos.lmstudio-server"
+
+    @property
+    def target(self):
+        return os.path.join(self.home, "Library", "LaunchAgents", "com.jetos.lmstudio-server.plist")
+
+    def agent(self):
+        with open(self.target, "rb") as f:
+            return plistlib.load(f)
+
+    def test_install_writes_the_agent_and_loads_it(self):
+        code, out = self.run_it("install")
+        self.assertEqual(code, 0, out)
+        self.assertIn("wrote      ~/Library/LaunchAgents/com.jetos.lmstudio-server.plist", out.replace("$HOME", "~"))
+        agent = self.agent()
+        where = urllib.parse.urlsplit(jetos_embed.URL)  # the address memory recall calls
+        self.assertEqual(agent["ProgramArguments"],
+                         [self.lms, "server", "start", "--port", str(where.port), "--bind", where.hostname])
+        self.assertEqual(agent["ProgramArguments"][3:], ["--port", "1234", "--bind", "127.0.0.1"])
+        self.assertIs(agent["RunAtLoad"], True)
+        self.assertNotIn("KeepAlive", agent)
+        log = os.path.join(self.home, "state", "lmstudio-server.log")
+        self.assertEqual((agent["StandardOutPath"], agent["StandardErrorPath"]), (log, log))
+        self.assertTrue(os.path.isdir(os.path.dirname(log)))
+        self.assertEqual(self.launchd.changes(), [["launchctl", "bootstrap", f"gui/{os.getuid()}", self.target]])
+
+    def test_a_second_run_changes_nothing(self):
+        self.run_it("install")
+        with open(self.target, "rb") as f:
+            first = f.read()
+        self.launchd.calls.clear()
+        code, out = self.run_it("install")
+        self.assertEqual(code, 0, out)
+        self.assertIn("unchanged  $HOME/Library/LaunchAgents/com.jetos.lmstudio-server.plist", out)
+        self.assertEqual(self.launchd.changes(), [])
+        with open(self.target, "rb") as f:
+            self.assertEqual(f.read(), first)
+
+    def test_an_agent_on_disk_but_not_loaded_is_loaded(self):
+        self.run_it("install")
+        self.launchd.loaded.clear()  # e.g. booted out by hand
+        self.launchd.calls.clear()
+        code, out = self.run_it("install")
+        self.assertEqual(code, 0, out)
+        self.assertIn("loaded     $HOME/Library/LaunchAgents/com.jetos.lmstudio-server.plist", out)
+        self.assertEqual(self.launchd.changes(), [["launchctl", "bootstrap", f"gui/{os.getuid()}", self.target]])
+
+    def test_its_own_agent_with_other_content_is_rewritten_and_reloaded(self):
+        os.makedirs(os.path.dirname(self.target))
+        with open(self.target, "wb") as f:
+            plistlib.dump({"Label": "com.jetos.lmstudio-server", "ProgramArguments": ["/old/lms", "server", "start"],
+                           "RunAtLoad": True}, f)
+        self.launchd.loaded.add(self.service)
+        code, out = self.run_it("install")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.agent()["ProgramArguments"][0], self.lms)
+        self.assertEqual(self.launchd.changes(), [["launchctl", "bootout", self.service],
+                                                  ["launchctl", "bootstrap", f"gui/{os.getuid()}", self.target]])
+
+    def test_a_file_that_is_not_jetos_is_left_alone(self):
+        os.makedirs(os.path.dirname(self.target))
+        for mine in (b"not a plist\n", plistlib.dumps({"Label": "com.example.mine"})):
+            with open(self.target, "wb") as f:
+                f.write(mine)
+            code, out = self.run_it("install")
+            self.assertEqual(code, 0, out)
+            self.assertIn("is something else, so JetOS leaves it", out)
+            with open(self.target, "rb") as f:
+                self.assertEqual(f.read(), mine)
+            self.run_it("uninstall")
+            with open(self.target, "rb") as f:
+                self.assertEqual(f.read(), mine)
+        self.assertEqual(self.launchd.changes(), [])
+
+    def test_dry_run_shows_it_and_changes_nothing(self):
+        code, out = self.run_it("install", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("would write $HOME/Library/LaunchAgents/com.jetos.lmstudio-server.plist "
+                      "(lms server start --port 1234 --bind 127.0.0.1 at login)", out)
+        self.assertFalse(os.path.exists(self.target))
+        self.assertEqual(self.launchd.changes(), [])
+
+    def test_a_refused_load_fails_the_install(self):
+        self.launchd.refuse = True
+        code, out = self.run_it("install")
+        self.assertEqual(code, 1, out)
+        self.assertIn("launchctl bootstrap", out)
+
+    def test_uninstall_boots_it_out_and_removes_it(self):
+        self.run_it("install")
+        self.launchd.calls.clear()
+        code, out = self.run_it("uninstall", "--dry-run")
+        self.assertIn("would remove $HOME/Library/LaunchAgents/com.jetos.lmstudio-server.plist", out)
+        self.assertTrue(os.path.exists(self.target))
+        self.assertEqual(self.launchd.changes(), [])
+        self.run_it("uninstall")
+        self.assertFalse(os.path.exists(self.target))
+        self.assertEqual(self.launchd.changes(), [["launchctl", "bootout", self.service]])
+        self.assertEqual(self.launchd.loaded, set())
+
+    def test_without_lm_studio_nothing_is_written_and_install_says_so(self):
+        os.remove(self.lms)
+        for argv in (["install"], ["install", "--dry-run"]):
+            code, out = self.run_it(*argv)
+            self.assertEqual(code, 0, out)
+            self.assertIn("LM Studio isn't installed (no ~/.lmstudio/bin/lms), so memory recall uses keywords only", out)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "Library")))
+        self.assertEqual(self.launchd.calls, [])
+
+    def test_a_project_never_gets_it(self):
+        self.run_it("install", "--project", self.root)
+        self.assertFalse(os.path.exists(self.target))
+        code, out = self.run_it("install", "--project", self.root, "--only", "lmstudio")
+        self.assertEqual(code, 2, out)
+
+    def test_never_mistaken_for_lifeos(self):
+        self.assertFalse(f"{ji.LMSTUDIO_LABEL}.plist".startswith(ji.LIFEOS_AGENT_PREFIXES))
 
 
 class WriteSettings(unittest.TestCase):

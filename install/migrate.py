@@ -528,13 +528,6 @@ def write_starter_core(ctx: Context) -> bool:
 
 # ---------------------------------------------------------------- 4b: what LifeOS's uninstall leaves running
 
-def default_launchctl(argv) -> int:
-    try:
-        return subprocess.run(argv, capture_output=True, text=True, timeout=30).returncode
-    except (OSError, subprocess.TimeoutExpired):
-        return 1
-
-
 def park_leftovers(ctx: Context, folder: str) -> list[str]:
     """After LifeOS's uninstall: stop every LifeOS launch agent its plan didn't know about and move its plist into
     the backup folder, and move aside a ~/.claude/LIFEOS that such a job recreated. Found on the first real run
@@ -543,7 +536,7 @@ def park_leftovers(ctx: Context, folder: str) -> list[str]:
     lines = []
     parked = os.path.join(folder, "leftovers")
     agents = os.path.join(ctx.home, "Library", "LaunchAgents")
-    run = ctx.launchctl or default_launchctl
+    run = ctx.launchctl or ji.default_launchctl
     names = sorted(n for n in os.listdir(agents) if n.startswith(ji.LIFEOS_AGENT_PREFIXES) and n.endswith(".plist")) \
         if os.path.isdir(agents) else []
     for name in names:
@@ -829,7 +822,7 @@ def report_hooks(ctx: Context, left: list[dict]) -> None:
 
 def install_and_check(ctx: Context, role: str) -> int:
     argv = ["install", "--role", role] + ([] if ctx.apply else ["--dry-run"])
-    code = ji.plan_and_apply(argv, ctx.home, ctx.root, ctx.now, ctx.out)
+    code = ji.plan_and_apply(argv, ctx.home, ctx.root, ctx.now, ctx.out, ctx.launchctl or ji.default_launchctl)
     if ctx.apply and ctx.run_doctor and code == 0:
         sys.path.insert(0, os.path.join(ctx.root, "doctor"))
         import jetos_doctor
