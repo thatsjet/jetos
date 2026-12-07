@@ -1,6 +1,6 @@
 """Decide whether a Bash command or a file access may go ahead. PreToolUse on Bash, Write, Edit, MultiEdit and Read.
 
-A Bash command meets two inspectors, in this order:
+A Bash command meets three inspectors, in this order:
 
   command rules  data/security_patterns.json, "bash". The line is taken apart the way a shell reads it (quotes,
                  pipes, ; && ||, subshells, $(...), backticks, heredocs, and the script handed to sh -c, eval or
@@ -13,11 +13,17 @@ A Bash command meets two inspectors, in this order:
                  interpreter or run straight as code (`bash <(curl ...)`), and a literal credential anywhere in a
                  command that can send data off the machine. Logs other outbound channels: uploads, raw sockets,
                  mail, inline interpreter code.
+  inline code    built in. Denies inline python, perl, ruby or php code (python3 -c, python3 - <<EOF, perl -e,
+                 ruby -e, php -r) from any word of any command, so `docker run img python3 -c ...`, `uv run python
+                 -c ...` and `find -exec python3 -c` count, and in a shell script a heredoc writes. The user's
+                 permission deny list forbids that code, but Claude Code matches it only at a command's front.
 
 Read, Write, Edit and MultiEdit meet the path rules ("paths"): zeroAccess denies any access, readOnly denies writes,
 confirmAccess asks on any access, confirmWrite asks on writes, alertAccess logs, and noDelete denies a delete (no
 tool deletes a file, so only callers of inspect_path() see it). A path is matched as given (~ expanded, .. resolved)
-and through its symlinks. A shell redirect that writes to a path meets the same write rules.
+and through its symlinks. A shell redirect that writes to a path meets the same write rules. A Write, Edit or
+MultiEdit that puts inline python, perl, ruby or php code into a shell script (a .sh-like name or a shell #! line)
+asks first.
 
 deny beats ask beats allow. An alert never blocks; it goes to the hook log with the inspector that raised it.
 Fails closed: a missing, unreadable or invalid rules file, or input of the wrong shape, raises, and
@@ -609,40 +615,51 @@ def _shell_reads_stdin(args: list) -> bool:
     return True
 
 
-def _inline_code(family: str, option: str) -> bool:
-    """This option hands the interpreter its program as text: python -c, node -e, perl -ne, php -r..."""
-    if option.startswith("--"):
-        return family == "node" and option.split("=", 1)[0] in ("--eval", "--print")
-    letters = re.match(r"[A-Za-z]*", option[1:]).group()
-    if family == "python":
-        return letters[-1:] == "c"
-    if family == "node":
-        return letters in ("e", "p")
-    if family == "php":
-        return letters in ("r", "R", "B", "E")
-    return bool(set(letters) & {"e", "E"})  # perl, ruby, lua, osascript
+# family: (letters that hand over the program as text, letters whose value may be the next word, letters whose value
+# is only the rest of their own word)
+SHORT_OPTIONS = {
+    "python": ("c", "WX", ""),
+    "node": ("ep", "r", ""),
+    "ruby": ("e", "IrCE", "FxKTW"),
+    "perl": ("eE", "", "IMmxdDCi"),
+    "php": ("rRBE", "dcztf", ""),
+    "lua": ("e", "l", ""),
+    "osascript": ("e", "ls", ""),
+}
 
 
-def _options(args: list) -> list:
-    """The options before the first operand (later ones belong to the script)."""
-    out = []
-    for a in args:
-        if a == "--" or not a.startswith("-") or a == "-":
+def _program(family: str, args: list) -> str:
+    """What an interpreter given these arguments runs: "inline" code handed over as text (python -c, perl -e, php -r,
+    node --eval), a python -m "module", a "file" named in the arguments, or "stdin" (no script, or -). Reads only the
+    interpreter's own options, so `python3 tool.py -c x` runs a file."""
+    inline, takes_next, takes_rest = SHORT_OPTIONS[family]
+    k = 0
+    while k < len(args):
+        a = args[k]
+        if a == "--":
+            k += 1
             break
-        out.append(a)
-    return out
-
-
-def _interpreter_reads_stdin(family: str, args: list) -> bool:
-    options = _options(args)
-    if any(_inline_code(family, a) for a in options):
-        return False
-    if family == "python" and any(re.match(r"-[A-Za-z]*m$", a) for a in options):
-        return False  # python -m runs a module
-    rest = args[len(options):]
-    if rest[:1] == ["--"]:
-        rest = rest[1:]
-    return not rest or rest[0] == "-"
+        if a == "-" or not a.startswith("-"):
+            break
+        if a.startswith("--"):
+            if family == "node" and a.split("=", 1)[0] in ("--eval", "--print"):
+                return "inline"
+            k += 1
+            continue
+        for n, letter in enumerate(a[1:], start=1):
+            if family == "python" and letter == "m":
+                return "module"
+            if letter in inline:
+                return "inline"
+            if letter in takes_next:
+                if n == len(a) - 1:
+                    k += 1  # nothing follows it in this word, so its value is the next word
+                break
+            if letter in takes_rest or not letter.isalpha():
+                break
+        k += 1
+    rest = args[k:]
+    return "stdin" if not rest or rest[0] == "-" else "file"
 
 
 def _dash_c_script(args: list) -> str | None:
@@ -818,7 +835,7 @@ def _channel(name: str, args: list) -> str | None:
                                                           if not a.startswith("-"))):
         return f"a copy to another host with {name}"
     family = _interpreter(name)
-    if family and any(_inline_code(family, a) for a in _options(args)):
+    if family and _program(family, args) == "inline":
         return f"inline {name} code"
     return None
 
@@ -852,7 +869,7 @@ def inspect_outbound(command: str) -> Finding:
         family = _interpreter(name)
         if cmd.piped and name in SHELLS and _shell_reads_stdin(args):
             return Finding("deny", f"Code piped into a shell: {PIPED_SHELL}")
-        if cmd.piped and family and _interpreter_reads_stdin(family, args) and \
+        if cmd.piped and family and _program(family, args) == "stdin" and \
                 any(_name(u) in DOWNLOADERS for u in cmd.upstream):
             return Finding("deny", f"A download piped into {name}: {DOWNLOAD_RUN.format(name)}")
         if name in SHELLS or family or name in SCRIPT_RUNNERS:
@@ -875,6 +892,113 @@ def inspect_outbound(command: str) -> Finding:
     if channels:
         return Finding("alert", "Outbound: " + "; ".join(channels))
     return ALLOW
+
+
+# ---- the inline code check ------------------------------------------------------------------------------
+
+# The interpreters whose inline code the user's permission deny list forbids (install/permissions/jetos.json:
+# python -c, python -, perl -e, ruby -e, php -r). Claude Code matches those entries against the front of a command
+# only; this check finds the same code wherever it would run. node, lua and osascript inline code is only logged.
+INLINE_DENIED = ("python", "perl", "ruby", "php")
+SHELL_SCRIPT_EXTENSIONS = (".sh", ".bash", ".zsh", ".ksh", ".command")
+SHELL_SHEBANG = re.compile(r"#![ \t]*\S*/(?:env[ \t]+(?:-\S+[ \t]+)*)?(?:ba|z|da|k|mk)?sh(?:\s|$)")
+INLINE_RUN = ("inline {} code. The permission deny list forbids python -c, python -, perl -e, ruby -e and php -r "
+              "wherever they would run: behind docker run or uv run, in find -exec or sh -c, and in a shell script "
+              "this writes. Write the code to a file, read it, then run that file.")
+INLINE_SCRIPT = ("this puts inline {} code into a shell script, where the permission deny list can't see it run. "
+                 "Approve only if the script is meant to carry it; otherwise put the code in its own file and have "
+                 "the script run that.")
+
+
+def _inline_interpreter(cmd: Command) -> str | None:
+    """The interpreter this command hands inline code to, from any of its words: python3 -c at the front, but also
+    behind docker run, uv run or find -exec. A program read from standard input counts when a heredoc or here-string
+    feeds the command, or a pipe feeds the interpreter itself."""
+    words = _unwrap(cmd.words)
+    fed = bool(cmd.heredocs) or any(op.lstrip("0123456789") == "<<<" for op, _ in cmd.redirects)
+    for k, word in enumerate(words):
+        name = _base(word).lower()
+        family = _interpreter(name)
+        if family not in INLINE_DENIED:
+            continue
+        program = _program(family, words[k + 1:])
+        if program == "inline" or (program == "stdin" and (fed or (k == 0 and cmd.piped))):
+            return name
+    return None
+
+
+def _script_bodies(cmd: Command) -> list:
+    """The heredoc bodies this command saves as a shell script: written to a .sh (or like) file, or opening with a
+    shell #! line. The script runs later, where no check sees its commands."""
+    targets = [t for op, t in cmd.redirects if op.lstrip("0123456789") in WRITE_REDIRECTS]
+    words = _unwrap(cmd.words)
+    if words[:1] == ["tee"]:
+        targets += [w for w in words[1:] if not w.startswith("-")]
+    to_script = any(t.lower().endswith(SHELL_SCRIPT_EXTENSIONS) for t in targets)
+    return [body for body, _ in cmd.heredocs if to_script or SHELL_SHEBANG.match(body.lstrip())]
+
+
+def _find_inline(text: str, depth: int = 0) -> str | None:
+    """The first interpreter this shell text, or a script it writes, hands inline code to."""
+    for cmd in _plan(text):
+        name = _inline_interpreter(cmd)
+        if name:
+            return name
+        for body in _script_bodies(cmd):
+            if depth >= MAX_DEPTH:
+                raise TooDeep()
+            name = _find_inline(body, depth + 1)
+            if name:
+                return name
+    return None
+
+
+def inspect_inline_code(command: str) -> Finding:
+    """Denies inline python, perl, ruby or php code anywhere the command line would run it."""
+    try:
+        name = _find_inline(command)
+    except TooDeep:
+        return Finding("deny", "the command nests shells or substitutions too deeply to check.")
+    return Finding("deny", INLINE_RUN.format(name)) if name else ALLOW
+
+
+def _script_text(tool: str, tool_input: dict, cwd) -> str | None:
+    """The text a Write, Edit or MultiEdit puts into a shell script, or None when the file is not one."""
+    path = tool_input["file_path"]
+    if tool == "Write":
+        texts = [tool_input.get("content")]
+    elif tool == "Edit":
+        texts = [tool_input.get("new_string")]
+    else:
+        edits = tool_input.get("edits") or []
+        if not isinstance(edits, list) or not all(isinstance(e, dict) for e in edits):
+            raise TypeError("MultiEdit edits is not a list of objects")
+        texts = [e.get("new_string") for e in edits]
+    texts = ["" if t is None else t for t in texts]
+    if not all(isinstance(t, str) for t in texts):
+        raise TypeError(f"{tool} text is not text")
+    head = texts[0] if tool == "Write" else ""
+    if tool != "Write":
+        try:
+            with open(os.path.join(cwd or "", os.path.expanduser(path)), encoding="utf-8", errors="replace") as f:
+                head = f.read(256)
+        except OSError:
+            pass
+    if path.lower().endswith(SHELL_SCRIPT_EXTENSIONS) or SHELL_SHEBANG.match(head.lstrip()):
+        return "\n".join(texts)
+    return None
+
+
+def inspect_script_write(tool: str, tool_input: dict, cwd=None) -> Finding:
+    """Asks before a Write, Edit or MultiEdit puts inline python, perl, ruby or php code into a shell script."""
+    text = _script_text(tool, tool_input, cwd)
+    if text is None:
+        return ALLOW
+    try:
+        name = _find_inline(text)
+    except TooDeep:
+        return Finding("ask", "this shell script nests shells or substitutions too deeply to check.")
+    return Finding("ask", INLINE_SCRIPT.format(name)) if name else ALLOW
 
 
 # ---- the hook -------------------------------------------------------------------------------------------
@@ -913,11 +1037,14 @@ def check(event: dict):
         rules = inspect_bash(command, config)
         if rules.action == "deny":
             return _decide(rules)
-        if rules.action == "alert":
-            _alert("command-rules", tool, rules.reason + ALERT_SUFFIX)
         outbound = inspect_outbound(command)
         if outbound.action == "deny":
             return _decide(outbound)
+        inline = inspect_inline_code(command)
+        if inline.action == "deny":
+            return _decide(inline)
+        if rules.action == "alert":
+            _alert("command-rules", tool, rules.reason + ALERT_SUFFIX)
         if outbound.action == "alert":
             _alert("outbound", tool, outbound.reason)
         return _decide(rules)
@@ -929,6 +1056,8 @@ def check(event: dict):
     found = inspect_path(path, "read" if tool == "Read" else "write", config, event.get("cwd"))
     if found.action == "alert":
         _alert("path-rules", tool, found.reason)
+    if tool != "Read" and found.action != "deny":
+        found = _worse(found, inspect_script_write(tool, tool_input, event.get("cwd")))
     return _decide(found)
 
 

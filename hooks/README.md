@@ -14,7 +14,7 @@ Claude Code hooks for JetOS. Python standard library only. Not registered anywhe
 | Hook | Event / matcher | What it stops |
 |---|---|---|
 | `phone_guard.py` | PreToolUse `*` | Any tool call that would write the founder's phone number. Set up once per machine: `python3 hooks/phone_guard.py --add`, check with `--status`. |
-| `security_pipeline.py` | PreToolUse Bash, Write, Edit, MultiEdit, Read | Dangerous commands, protected paths, secrets leaving the machine. |
+| `security_pipeline.py` | PreToolUse Bash, Write, Edit, MultiEdit, Read | Dangerous commands, protected paths, secrets leaving the machine, and inline python, perl, ruby or php code wherever it would run (behind `docker run` or `uv run`, in `find -exec`, in a shell script a heredoc writes). Asks before Write or Edit puts that code in a shell script. |
 | `release_gate.py` | PreToolUse Bash, `mcp__.*` | Production releases (tag and main pushes, release creation, workflow dispatches, ceremony scripts) and admin MCP calls without the user's go-ahead. Protects only what `~/.config/jetos/release-gate.json` names; with no file it allows everything, with a broken one it blocks everything. See below. |
 | `stale_pr_push_guard.py` | PreToolUse Bash | Pushing to a branch whose PR is already merged or closed. |
 | `vuln_pattern.py` | PreToolUse Edit, Write, MultiEdit | Writing known-vulnerable code patterns. |
