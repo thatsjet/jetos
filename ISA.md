@@ -316,7 +316,7 @@ The ports found these; LifeOS has every one today. The owner chose not to close 
 
   **Design status (2026-12-06):** the first design, "Hairline" (`~/.config/jetos/planning/2026-12-06-statusline-design.md`), was rejected. Three new options are in `statusline/`: Chips, Dashboard and Card, one script each. Each shows calm, warning, alarm, fast-pace and missing-data states, and `bash statusline/preview.sh` shows all three. The builder checked each script: it runs cleanly, reads only the macOS light/dark setting, and makes no network calls. **The owner picked Card.** It's built as `statusline/jetos_statusline.py` (`bin/jetos statusline`). The card's rows are fixed by the design, so the settings turn each part on or off and set the width, the thresholds and the colors, rather than reorder (`statusline/README.md`).
 
-  **Check:** `statusline/tests` has 28 tests:
+  **Check:** `statusline/tests` has 34 tests:
   - the card's shape against the design, with every line exactly the card width;
   - the calm, warning and alarm states and their exact boundaries;
   - pace and "out by";

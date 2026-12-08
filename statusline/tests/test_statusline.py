@@ -77,6 +77,16 @@ class Shape(unittest.TestCase):
         self.assertIn("…/the/card", row)
         self.assertIn("Opus 5.5", row)
 
+    def test_a_long_branch_fits_when_the_card_fills_the_owners_terminal(self):
+        ev = event(cwd=os.path.expanduser("~/projects/example-mobile-client"))
+        git = {"branch": "docs/mobile-universal-links-shipped", "ahead": 0, "dirty": True}
+        lines = plain(sl.render(ev, NOW, sl.DEFAULTS, {"dark": {}, "light": {}}, "dark", WEATHER, git, columns=106))
+        for line in lines:
+            self.assertEqual(cells(line), 102, line)
+        self.assertIn("docs/mobile-universal-links-shipped", lines[2])
+        self.assertIn("Opus 5.5", lines[2])
+        self.assertIn("xhigh", lines[2])
+
 
 class States(unittest.TestCase):
     def color(self, role, mode="dark"):
@@ -198,6 +208,11 @@ class Settings(unittest.TestCase):
         self.write("this is not toml [")
         self.assertEqual(sl.load_settings()[0], sl.DEFAULTS)
 
+    def test_width_is_auto_or_a_number_of_columns(self):
+        for text, expected in (('width = "auto"\n', "auto"), ("width = 100\n", 100), ("width = true\n", "auto")):
+            self.write(text)
+            self.assertEqual(sl.load_settings()[0]["width"], expected, text)
+
 
 class Cache(unittest.TestCase):
     def setUp(self):
@@ -276,6 +291,32 @@ class AsClaudeCodeRunsIt(unittest.TestCase):
             self.assertEqual(len(lines), 4)
             self.assertIn("weather pending", lines[0])
             self.assertLess(elapsed, 1.0)
+
+    def widths(self, columns, toml=""):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {k: v for k, v in os.environ.items() if k != "COLUMNS"}
+            env.update({"JETOS_CACHE_DIR": tmp, "JETOS_CONFIG_DIR": tmp})
+            if columns is not None:
+                env["COLUMNS"] = str(columns)
+            with open(os.path.join(tmp, "statusline.toml"), "w") as f:
+                f.write('appearance = "dark"\n' + toml)
+            p = subprocess.run([sys.executable, os.path.join(HERE, "..", "jetos_statusline.py")],
+                               input=json.dumps(event()), capture_output=True, text=True, timeout=10, env=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return [cells(line) for line in plain(p.stdout.rstrip("\n").split("\n"))]
+
+    def test_the_card_fills_the_terminal_less_its_edge_margin(self):
+        self.assertEqual(set(self.widths(120)), {116})
+
+    def test_without_a_terminal_width_the_card_is_78(self):
+        self.assertEqual(set(self.widths(None)), {78})
+
+    def test_a_width_in_settings_wins_over_the_terminal(self):
+        self.assertEqual(set(self.widths(120, "width = 90\n")), {90})
+
+    def test_a_narrow_terminal_still_gets_the_60_column_floor(self):
+        widths = self.widths(40)
+        self.assertEqual((widths[0], widths[-1]), (60, 60))
 
     def test_bad_input_still_renders_a_card(self):
         p = subprocess.run([sys.executable, os.path.join(HERE, "..", "jetos_statusline.py")], input="not json",

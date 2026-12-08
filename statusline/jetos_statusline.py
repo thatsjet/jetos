@@ -22,6 +22,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -38,9 +39,10 @@ STALE_AFTER = 30 * 60        # refresh weather in the background after 30 minute
 DROP_AFTER = 6 * 3600        # older than 6 hours, show "weather pending" instead of old weather
 REFRESH_LOCK_SECONDS = 120
 WEEK = 7 * 24 * 3600
+EDGE_MARGIN = 4              # Claude Code cuts a line that comes within 4 columns of the terminal edge
 
 DEFAULTS = {
-    "width": 78,
+    "width": "auto",
     "appearance": "auto",      # auto | light | dark
     "weather": True,
     "tomorrow": True,
@@ -113,7 +115,10 @@ def load_settings() -> tuple[dict, dict]:
     except (OSError, ValueError):
         return settings, colors
     for key, value in data.items():
-        if key in DEFAULTS and isinstance(value, type(DEFAULTS[key])):
+        if key == "width":
+            if value == "auto" or (isinstance(value, int) and not isinstance(value, bool)):
+                settings[key] = value
+        elif key in DEFAULTS and isinstance(value, type(DEFAULTS[key])):
             settings[key] = value
     for mode in ("dark", "light"):
         for role, value in (data.get("colors", {}).get(mode, {}) or {}).items():
@@ -343,10 +348,16 @@ def short_path(cwd: str) -> str:
     return "~" + cwd[len(home):] if cwd.startswith(home + os.sep) else cwd
 
 
+def card_width(setting, columns: int | None) -> int:
+    if setting == "auto":
+        return max(60, 78 if columns is None else columns - EDGE_MARGIN)
+    return max(60, setting)
+
+
 def render(event: dict, now: float, settings: dict, colors: dict, mode: str, weather: dict | None,
-           git: dict | None) -> list[str]:
+           git: dict | None, *, columns: int | None = None) -> list[str]:
     s, p = settings, {**PALETTES[mode], **colors.get(mode, {})}
-    width = max(60, int(s["width"]))
+    width = card_width(s["width"], columns)
     ctx = number((event.get("context_window") or {}).get("used_percentage"))
     ctx = None if ctx is None else max(0, min(100, round(ctx)))
     week = week_state(event, now, s) if s["week"] else None
@@ -450,7 +461,8 @@ def main(argv) -> int:
     cwd = (event.get("workspace") or {}).get("current_dir") or event.get("cwd") or os.getcwd()
     git = git_state(cwd) if settings["git"] else None
     mode = appearance(settings["appearance"])
-    print("\n".join(render(event, now, settings, colors, mode, weather, git)))
+    columns = shutil.get_terminal_size((0, 0)).columns or None
+    print("\n".join(render(event, now, settings, colors, mode, weather, git, columns=columns)))
     return 0
 
 

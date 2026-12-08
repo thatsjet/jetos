@@ -12,7 +12,7 @@ Model, effort, context and weekly usage come from Claude Code itself. Location i
 Every key is optional; leave one out to keep the default.
 
 ```toml
-width = 78            # card width in columns
+width = "auto"        # auto fills the terminal (its width less 4 columns); a number fixes the width
 appearance = "auto"   # auto (follows macOS light/dark), light or dark
 weather = true        # the weather in the top edge
 tomorrow = true       # tomorrow's forecast on the right of the top edge
