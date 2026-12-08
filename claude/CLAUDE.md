@@ -22,7 +22,7 @@ Commands: `jetos COMMAND` from anywhere (`bin/jetos` in the repo); a bad argumen
 
 Skills (plugin `jetos@jetos`): `ram`, the daily sit-down; `compass`, goals and check-ins; `inbox`, capture triage; `isa`, ideal state articulation; `interceptor`, real-browser checks.
 
-Work loop: pstack (`pstack@open-pstack`, vendored and pinned). Non-trivial engineering enters at `pstack:poteto-mode`, which routes to `figure-it-out`, `in-your-own-words`, `interrogate`, `correct` and the rest.
+Work loop: pstack (`pstack@open-pstack`, vendored and pinned). Non-trivial engineering enters at `pstack:poteto-mode`, which routes to `figure-it-out`, `interrogate` and the rest; the user runs `in-your-own-words` and `correct` themselves.
 
 In repos with a `.codegraph/` index, search with `codegraph explore` before grepping.
 
@@ -52,5 +52,5 @@ A Stop hook measures each reply and flags what broke in the next prompt.
 
 - Open on the answer. (judgment)
 - At most 15 prose lines unless the user asks for depth, with a blank line between bullets. (enforced: hooks/reply_format.py)
-- At most 2 em-dashes, and none of the words in `hooks/data/banned_vocab.json`. (enforced: hooks/reply_format.py)
+- At most 2 em-dashes, and none of the words in the JetOS repo's `hooks/data/banned_vocab.json`. (enforced: hooks/reply_format.py)
 - End with a `🗣️` line of at most 110 spoken characters; it is read aloud. (enforced: hooks/reply_format.py)
